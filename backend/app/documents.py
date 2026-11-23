@@ -16,3 +16,7 @@ def store_text_document(filename: str, text: str) -> TextDocument:
     document = TextDocument(id=uuid4(), filename=filename, text=text) #object creation of TextDocument
     _documents[document.id] = document
     return document
+
+
+def get_text_document(document_id: UUID) -> TextDocument | None:
+    return _documents.get(document_id)

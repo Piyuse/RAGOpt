@@ -2,9 +2,10 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.documents import store_text_document
+from app.documents import get_text_document, store_text_document
+from app.retrieval import SearchHit, retrieve_passages
 
 app = FastAPI(title="RAGOpt")
 
@@ -48,3 +49,22 @@ def upload_document(file: UploadFile) -> DocumentUploadResponse:
 
     document = store_text_document(filename, text)
     return DocumentUploadResponse(id=document.id, filename=document.filename)
+
+
+class SearchRequest(BaseModel):
+    document_id: UUID
+    question: str = Field(min_length=1, max_length=500)
+    top_k: int = Field(default=3, ge=1, le=20)
+
+
+@app.post("/api/search")
+def search_document(request: SearchRequest) -> list[SearchHit]:
+    question = request.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Enter a question.")
+
+    document = get_text_document(request.document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Upload the document again.")
+
+    return retrieve_passages(document, question, request.top_k)
