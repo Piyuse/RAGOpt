@@ -4,7 +4,12 @@ from uuid import UUID
 from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from app.documents import get_text_document, store_text_document
+from app.documents import (
+    PdfExtractionError,
+    extract_pdf_text,
+    get_text_document,
+    store_text_document,
+)
 from app.retrieval import SearchHit, retrieve_passages
 
 app = FastAPI(title="RAGOpt")
@@ -19,7 +24,8 @@ def get_health() -> HealthResponse:
     return HealthResponse(status="ok")
 
 
-MAX_UPLOAD_BYTES = 1024 * 1024
+BYTES_PER_MIB = 1024 * 1024
+UPLOAD_LIMITS_MIB = {".txt": 1, ".pdf": 10}
 
 
 class DocumentUploadResponse(BaseModel):
@@ -30,19 +36,28 @@ class DocumentUploadResponse(BaseModel):
 @app.post("/api/documents", status_code=201)
 def upload_document(file: UploadFile) -> DocumentUploadResponse:
     filename = file.filename or ""
-    if not filename.lower().endswith(".txt"):
-        raise HTTPException(status_code=415, detail="Upload a .txt file.")
+    _, dot, suffix = filename.lower().rpartition(".")
+    extension = dot + suffix if dot else ""
+    limit_mib = UPLOAD_LIMITS_MIB.get(extension)
+    if limit_mib is None:
+        raise HTTPException(status_code=415, detail="Upload a .txt or .pdf file.")
 
-    contents = file.file.read(MAX_UPLOAD_BYTES + 1)
-    if len(contents) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="File exceeds 1 MiB.")
+    max_bytes = limit_mib * BYTES_PER_MIB
+    contents = file.file.read(max_bytes + 1)
+    if len(contents) > max_bytes:
+        raise HTTPException(status_code=413, detail=f"File exceeds {limit_mib} MiB.")
 
     try:
-        text = contents.decode("utf-8-sig")
+        if extension == ".pdf":
+            text = extract_pdf_text(contents)
+        else:
+            text = contents.decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise HTTPException(
             status_code=400, detail="Save the file as UTF-8."
         ) from error
+    except PdfExtractionError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
     if not text.strip():
         raise HTTPException(status_code=400, detail="The file is empty.")
