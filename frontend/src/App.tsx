@@ -1,4 +1,5 @@
 import { useState } from "react";
+import DocumentUpload from "./DocumentUpload";
 
 async function fetchHealth(): Promise<"ok"> {
   const response = await fetch("/api/health");
@@ -40,6 +41,7 @@ export default function App() {
         Check API
       </button>
       <p role="status">{message}</p>
+      <DocumentUpload />
     </main>
   );
 }
