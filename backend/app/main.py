@@ -37,7 +37,12 @@ def get_database_health() -> HealthResponse:
 
 
 BYTES_PER_MIB = 1024 * 1024
-UPLOAD_LIMITS_MIB = {".txt": 1, ".pdf": 10}
+UPLOAD_LIMITS_MIB = {
+    ".txt": 1,
+    ".pdf": 10,
+    ".md": 1,
+    ".markdown": 1,
+}
 
 
 class DocumentUploadResponse(BaseModel):
@@ -52,7 +57,10 @@ def upload_document(file: UploadFile) -> DocumentUploadResponse:
     extension = dot + suffix if dot else ""
     limit_mib = UPLOAD_LIMITS_MIB.get(extension)
     if limit_mib is None:
-        raise HTTPException(status_code=415, detail="Upload a .txt or .pdf file.")
+        raise HTTPException(
+            status_code=415,
+            detail="Upload a .txt, .pdf, .md, or .markdown file.",
+        )
 
     max_bytes = limit_mib * BYTES_PER_MIB
     contents = file.file.read(max_bytes + 1)

@@ -39,7 +39,7 @@ export default function DocumentUpload({ onUploaded }: DocumentUploadProps) {
     const file = new FormData(event.currentTarget).get("file");
 
     if (!(file instanceof File)) {
-      setMessage("Choose a TXT or PDF file.");
+      setMessage("Choose a TXT, PDF, or Markdown file.");
       return;
     }
 
@@ -59,8 +59,14 @@ export default function DocumentUpload({ onUploaded }: DocumentUploadProps) {
 
   return (
     <form onSubmit={handleSubmit}>
-      <label htmlFor="document-file">TXT or PDF document</label>
-      <input id="document-file" name="file" type="file" accept=".txt,.pdf" required />
+      <label htmlFor="document-file">TXT, PDF, or Markdown document</label>
+      <input
+        id="document-file"
+        name="file"
+        type="file"
+        accept=".txt,.pdf,.md,.markdown"
+        required
+      />
       <button type="submit" disabled={uploading}>
         Upload
       </button>
