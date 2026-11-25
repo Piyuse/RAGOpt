@@ -1,5 +1,6 @@
 import { useState } from "react";
-import DocumentUpload from "./DocumentUpload";
+import DocumentSearch from "./DocumentSearch";
+import DocumentUpload, { type UploadedDocument } from "./DocumentUpload";
 
 async function fetchHealth(): Promise<"ok"> {
   const response = await fetch("/api/health");
@@ -19,6 +20,7 @@ async function fetchHealth(): Promise<"ok"> {
 export default function App() {
   const [message, setMessage] = useState("Check whether the API is running.");
   const [checking, setChecking] = useState(false);
+  const [activeDocument, setActiveDocument] = useState<UploadedDocument | null>(null);
 
   async function handleHealthCheck() {
     setChecking(true);
@@ -41,7 +43,11 @@ export default function App() {
         Check API
       </button>
       <p role="status">{message}</p>
-      <DocumentUpload />
+      <DocumentUpload onUploaded={setActiveDocument} />
+
+      {activeDocument && (
+        <DocumentSearch key={activeDocument.id} documentId={activeDocument.id} />
+      )}
     </main>
   );
 }

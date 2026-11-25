@@ -1,8 +1,12 @@
 import { useState, type FormEvent } from "react";
 
-type UploadedDocument = {
+export type UploadedDocument = {
   id: string;
   filename: string;
+};
+
+type DocumentUploadProps = {
+  onUploaded: (document: UploadedDocument) => void;
 };
 
 async function uploadDocument(file: File): Promise<UploadedDocument> {
@@ -26,7 +30,7 @@ async function uploadDocument(file: File): Promise<UploadedDocument> {
   return response.json();
 }
 
-export default function DocumentUpload() {
+export default function DocumentUpload({ onUploaded }: DocumentUploadProps) {
   const [message, setMessage] = useState("");
   const [uploading, setUploading] = useState(false);
 
@@ -44,6 +48,7 @@ export default function DocumentUpload() {
 
     try {
       const document = await uploadDocument(file);
+      onUploaded(document); // same as SetActiveDocument(document) in App.tsx
       setMessage(`Uploaded ${document.filename}. Document ID: ${document.id}`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Upload failed.");
