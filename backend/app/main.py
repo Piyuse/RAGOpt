@@ -1,11 +1,12 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import check_database
+from app.datasets import UnknownDocumentError, create_dataset
 from app.documents import (
     PdfExtractionError,
     extract_pdf_text,
@@ -111,3 +112,32 @@ def search_document(request: SearchRequest) -> list[SearchHit]:
         raise HTTPException(status_code=404, detail="Upload the document again.")
 
     return retrieve_passages(document, question, request.top_k)
+
+
+class DatasetCreateRequest(BaseModel):
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+    ]
+    document_ids: set[UUID] = Field(min_length=1, max_length=100)
+
+
+class DatasetCreateResponse(BaseModel):
+    id: UUID
+    name: str
+    document_ids: list[UUID]
+
+
+@app.post("/api/datasets", status_code=201)
+def post_dataset(request: DatasetCreateRequest) -> DatasetCreateResponse:
+    try:
+        dataset_id = create_dataset(request.name, request.document_ids)
+    except UnknownDocumentError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (KeyError, SQLAlchemyError) as error:
+        raise HTTPException(status_code=503, detail="Database unavailable.") from error
+
+    return DatasetCreateResponse(
+        id=dataset_id,
+        name=request.name,
+        document_ids=sorted(request.document_ids),
+    )
