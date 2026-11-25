@@ -6,7 +6,12 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import check_database
-from app.datasets import UnknownDocumentError, create_dataset
+from app.datasets import (
+    UnknownDatasetError,
+    UnknownDocumentError,
+    create_dataset,
+    create_dataset_version,
+)
 from app.documents import (
     PdfExtractionError,
     extract_pdf_text,
@@ -140,4 +145,28 @@ def post_dataset(request: DatasetCreateRequest) -> DatasetCreateResponse:
         id=dataset_id,
         name=request.name,
         document_ids=sorted(request.document_ids),
+    )
+
+
+class DatasetVersionResponse(BaseModel):
+    id: UUID
+    dataset_id: UUID
+    fingerprint: str
+    document_ids: list[UUID]
+
+
+@app.post("/api/datasets/{dataset_id}/versions", status_code=201)
+def post_dataset_version(dataset_id: UUID) -> DatasetVersionResponse:
+    try:
+        version = create_dataset_version(dataset_id)
+    except UnknownDatasetError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (KeyError, SQLAlchemyError) as error:
+        raise HTTPException(status_code=503, detail="Database unavailable.") from error
+
+    return DatasetVersionResponse(
+        id=version.id,
+        dataset_id=dataset_id,
+        fingerprint=version.fingerprint,
+        document_ids=list(version.document_ids),
     )
