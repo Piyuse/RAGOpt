@@ -1,4 +1,5 @@
 from functools import lru_cache
+from uuid import UUID
 
 from fastembed import TextEmbedding
 from pydantic import BaseModel
@@ -12,6 +13,7 @@ COLLECTION = "passages"
 
 
 class Passage(BaseModel):
+    document_id: UUID
     filename: str
     text: str
     start: int
@@ -32,7 +34,13 @@ def split_into_passages(document: TextDocument) -> list[Passage]:
 
         if text.strip():
             passages.append(
-                Passage(filename=document.filename, text=text, start=start, end=end)
+                Passage(
+                    document_id=document.id,
+                    filename=document.filename,
+                    text=text,
+                    start=start,
+                    end=end,
+                )
             )
 
         if end == len(document.text):
@@ -49,7 +57,20 @@ def get_embedding_model() -> TextEmbedding:
 def retrieve_passages(
     document: TextDocument, question: str, top_k: int
 ) -> list[SearchHit]:
-    passages = split_into_passages(document)
+    return retrieve_corpus_passages([document], question, top_k)
+
+
+def retrieve_corpus_passages(
+    documents: list[TextDocument], question: str, top_k: int
+) -> list[SearchHit]:
+    passages = [
+        passage
+        for document in documents
+        for passage in split_into_passages(document)
+    ]
+    if not passages:
+        return []
+
     model = get_embedding_model()
     vectors = list(model.passage_embed(passage.text for passage in passages))
     query_vector = next(iter(model.query_embed(question))).tolist()
@@ -66,7 +87,9 @@ def retrieve_passages(
             collection_name=COLLECTION,
             points=[
                 models.PointStruct(
-                    id=index, vector=vector.tolist(), payload=passage.model_dump()
+                    id=index,
+                    vector=vector.tolist(),
+                    payload=passage.model_dump(mode="json"),
                 )
                 for index, (passage, vector) in enumerate(
                     zip(passages, vectors, strict=True)

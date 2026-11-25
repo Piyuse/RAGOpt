@@ -19,6 +19,11 @@ from app.documents import (
     get_text_document,
     store_text_document,
 )
+from app.evaluation import (
+    RetrievalEvaluation,
+    UnknownEvaluationInputError,
+    evaluate_retrieval,
+)
 from app.retrieval import SearchHit, retrieve_passages
 
 app = FastAPI(title="RAGOpt")
@@ -212,3 +217,23 @@ def post_dataset_question(
         raise HTTPException(status_code=503, detail="Database unavailable.") from error
 
     return DatasetQuestionCreateResponse(id=question_id, dataset_id=dataset_id)
+
+
+class RetrievalEvaluationRequest(BaseModel):
+    dataset_version_id: UUID
+    question_id: UUID
+    top_k: int = Field(default=3, ge=1, le=20)
+
+
+@app.post("/api/evaluations/retrieval")
+def post_retrieval_evaluation(
+    request: RetrievalEvaluationRequest,
+) -> RetrievalEvaluation:
+    try:
+        return evaluate_retrieval(
+            request.dataset_version_id, request.question_id, request.top_k
+        )
+    except UnknownEvaluationInputError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (KeyError, SQLAlchemyError) as error:
+        raise HTTPException(status_code=503, detail="Database unavailable.") from error
