@@ -1,6 +1,7 @@
+from typing import TypedDict
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import JSON, ForeignKey, Integer, String, Text, Uuid, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -34,12 +35,28 @@ class DatasetDocumentRow(Base):
     )
 
 
+class VersionEvidence(TypedDict):
+    document_id: str
+    start_offset: int
+    end_offset: int
+
+
+class VersionQuestion(TypedDict):
+    id: str
+    question: str
+    reference_answer: str | None
+    evidence: list[VersionEvidence]
+
+
 class DatasetVersionRow(Base):
     __tablename__ = "dataset_versions"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     dataset_id: Mapped[UUID] = mapped_column(ForeignKey("datasets.id"))
     fingerprint: Mapped[str] = mapped_column(String(64))
+    questions: Mapped[list[VersionQuestion]] = mapped_column(
+        JSON, server_default=text("'[]'")
+    )
 
 
 class DatasetVersionDocumentRow(Base):

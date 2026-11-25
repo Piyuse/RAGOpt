@@ -154,6 +154,7 @@ class DatasetVersionResponse(BaseModel):
     dataset_id: UUID
     fingerprint: str
     document_ids: list[UUID]
+    question_count: int
 
 
 @app.post("/api/datasets/{dataset_id}/versions", status_code=201)
@@ -170,6 +171,7 @@ def post_dataset_version(dataset_id: UUID) -> DatasetVersionResponse:
         dataset_id=dataset_id,
         fingerprint=version.fingerprint,
         document_ids=list(version.document_ids),
+        question_count=version.question_count,
     )
 
 

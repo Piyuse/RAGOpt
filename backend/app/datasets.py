@@ -9,10 +9,13 @@ from sqlalchemy.orm import Session
 from app.database import get_engine
 from app.models import (
     DatasetDocumentRow,
+    DatasetEvidenceRow,
+    DatasetQuestionRow,
     DatasetRow,
     DatasetVersionDocumentRow,
     DatasetVersionRow,
     DocumentRow,
+    VersionQuestion,
 )
 
 
@@ -52,6 +55,46 @@ class DatasetVersion:
     id: UUID
     fingerprint: str
     document_ids: tuple[UUID, ...]
+    question_count: int
+
+
+def snapshot_questions(session: Session, dataset_id: UUID) -> list[VersionQuestion]:
+    rows = session.execute(
+        select(
+            DatasetQuestionRow.id,
+            DatasetQuestionRow.question,
+            DatasetQuestionRow.reference_answer,
+            DatasetEvidenceRow.document_id,
+            DatasetEvidenceRow.start_offset,
+            DatasetEvidenceRow.end_offset,
+        )
+        .join(DatasetEvidenceRow, DatasetEvidenceRow.question_id == DatasetQuestionRow.id)
+        .where(DatasetQuestionRow.dataset_id == dataset_id)
+        .order_by(
+            DatasetQuestionRow.id,
+            DatasetEvidenceRow.document_id,
+            DatasetEvidenceRow.start_offset,
+            DatasetEvidenceRow.end_offset,
+        )
+    )
+
+    questions: dict[UUID, VersionQuestion] = {}
+
+    for question_id, question, answer, document_id, start, end in rows:
+        entry = questions.setdefault(
+            question_id,
+            {
+                "id": str(question_id),
+                "question": question,
+                "reference_answer": answer,
+                "evidence": [],
+            },
+        )
+        entry["evidence"].append(
+            {"document_id": str(document_id), "start_offset": start, "end_offset": end}
+        )
+
+    return list(questions.values())
 
 
 def create_dataset_version(dataset_id: UUID) -> DatasetVersion:
@@ -72,13 +115,22 @@ def create_dataset_version(dataset_id: UUID) -> DatasetVersion:
             (str(document_id), filename, sha256(text.encode("utf-8")).hexdigest())
             for document_id, filename, text in rows
         ]
-        manifest_bytes = json.dumps(manifest, separators=(",", ":")).encode("utf-8")
+        questions = snapshot_questions(session, dataset_id)
+        fingerprint_input = (
+            {"documents": manifest, "questions": questions} if questions else manifest
+        )
+        manifest_bytes = json.dumps(fingerprint_input, separators=(",", ":")).encode(
+            "utf-8"
+        )
         fingerprint = sha256(manifest_bytes).hexdigest()
         document_ids = tuple(document_id for document_id, _, _ in rows)
 
         session.add(
             DatasetVersionRow(
-                id=version_id, dataset_id=dataset_id, fingerprint=fingerprint
+                id=version_id,
+                dataset_id=dataset_id,
+                fingerprint=fingerprint,
+                questions=questions,
             )
         )
         session.flush()
@@ -88,5 +140,8 @@ def create_dataset_version(dataset_id: UUID) -> DatasetVersion:
         )
 
     return DatasetVersion(
-        id=version_id, fingerprint=fingerprint, document_ids=document_ids
+        id=version_id,
+        fingerprint=fingerprint,
+        document_ids=document_ids,
+        question_count=len(questions),
     )
