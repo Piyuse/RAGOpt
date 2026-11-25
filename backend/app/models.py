@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, String, Text, Uuid
+from sqlalchemy import ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -51,3 +51,25 @@ class DatasetVersionDocumentRow(Base):
     document_id: Mapped[UUID] = mapped_column(
         ForeignKey("documents.id"), primary_key=True
     )
+
+
+class DatasetQuestionRow(Base):
+    __tablename__ = "dataset_questions"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("datasets.id"))
+    question: Mapped[str] = mapped_column(Text)
+    reference_answer: Mapped[str | None] = mapped_column(Text)
+
+
+class DatasetEvidenceRow(Base):
+    __tablename__ = "dataset_evidence"
+
+    question_id: Mapped[UUID] = mapped_column(
+        ForeignKey("dataset_questions.id"), primary_key=True
+    )
+    document_id: Mapped[UUID] = mapped_column(
+        ForeignKey("documents.id"), primary_key=True
+    )
+    start_offset: Mapped[int] = mapped_column(Integer, primary_key=True)
+    end_offset: Mapped[int] = mapped_column(Integer, primary_key=True)

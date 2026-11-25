@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import check_database
+from app.dataset_questions import InvalidEvidenceError, add_dataset_question
 from app.datasets import (
     UnknownDatasetError,
     UnknownDocumentError,
@@ -170,3 +171,42 @@ def post_dataset_version(dataset_id: UUID) -> DatasetVersionResponse:
         fingerprint=version.fingerprint,
         document_ids=list(version.document_ids),
     )
+
+
+class EvidenceInput(BaseModel):
+    document_id: UUID
+    quote: str = Field(min_length=1, max_length=2000)
+
+
+class DatasetQuestionCreateRequest(BaseModel):
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+    ]
+    reference_answer: str | None = Field(default=None, max_length=2000)
+    evidence: list[EvidenceInput] = Field(min_length=1, max_length=20)
+
+
+class DatasetQuestionCreateResponse(BaseModel):
+    id: UUID
+    dataset_id: UUID
+
+
+@app.post("/api/datasets/{dataset_id}/questions", status_code=201)
+def post_dataset_question(
+    dataset_id: UUID, request: DatasetQuestionCreateRequest
+) -> DatasetQuestionCreateResponse:
+    try:
+        question_id = add_dataset_question(
+            dataset_id,
+            request.question,
+            request.reference_answer,
+            [(item.document_id, item.quote) for item in request.evidence],
+        )
+    except UnknownDatasetError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except InvalidEvidenceError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except (KeyError, SQLAlchemyError) as error:
+        raise HTTPException(status_code=503, detail="Database unavailable.") from error
+
+    return DatasetQuestionCreateResponse(id=question_id, dataset_id=dataset_id)
