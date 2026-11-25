@@ -4,9 +4,11 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.0",
+    "pg8000>=1.31.6",
     "pypdf>=7.1.1",
     "python-multipart>=0.0.34",
     "qdrant-client[fastembed]>=1.20.0",
+    "sqlalchemy>=2.1.9",
     "uvicorn>=0.54.0",
 ]
 
@@ -15,3 +17,8 @@ dev = [
     "httpx>=0.28.1",
     "pytest>=9.2.0",
 ]
+
+[tool.uv]
+# Build without optional native extensions for managed Windows development.
+no-binary-package = ["sqlalchemy"]
+extra-build-variables = { sqlalchemy = { DISABLE_SQLALCHEMY_CEXT = "1" } }

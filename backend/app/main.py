@@ -3,7 +3,9 @@ from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 
+from app.database import check_database
 from app.documents import (
     PdfExtractionError,
     extract_pdf_text,
@@ -21,6 +23,16 @@ class HealthResponse(BaseModel):
 
 @app.get("/api/health")
 def get_health() -> HealthResponse:
+    return HealthResponse(status="ok")
+
+
+@app.get("/api/health/db")
+def get_database_health() -> HealthResponse:
+    try:
+        check_database()
+    except (KeyError, SQLAlchemyError) as error:
+        raise HTTPException(status_code=503, detail="Database unavailable.") from error
+
     return HealthResponse(status="ok")
 
 
