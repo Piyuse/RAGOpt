@@ -74,7 +74,11 @@ def upload_document(file: UploadFile) -> DocumentUploadResponse:
     if not text.strip():
         raise HTTPException(status_code=400, detail="The file is empty.")
 
-    document = store_text_document(filename, text)
+    try:
+        document = store_text_document(filename, text)
+    except (KeyError, SQLAlchemyError) as error:
+        raise HTTPException(status_code=503, detail="Database unavailable.") from error
+
     return DocumentUploadResponse(id=document.id, filename=document.filename)
 
 
@@ -90,7 +94,11 @@ def search_document(request: SearchRequest) -> list[SearchHit]:
     if not question:
         raise HTTPException(status_code=400, detail="Enter a question.")
 
-    document = get_text_document(request.document_id)
+    try:
+        document = get_text_document(request.document_id)
+    except (KeyError, SQLAlchemyError) as error:
+        raise HTTPException(status_code=503, detail="Database unavailable.") from error
+
     if document is None:
         raise HTTPException(status_code=404, detail="Upload the document again.")
 

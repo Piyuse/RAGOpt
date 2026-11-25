@@ -4,6 +4,10 @@ from uuid import UUID, uuid4
 
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
+from sqlalchemy.orm import Session
+
+from app.database import get_engine
+from app.models import DocumentRow
 
 
 @dataclass(frozen=True)
@@ -11,9 +15,6 @@ class TextDocument:
     id: UUID
     filename: str
     text: str
-
-
-_documents: dict[UUID, TextDocument] = {}
 
 
 class PdfExtractionError(Exception):
@@ -37,10 +38,21 @@ def extract_pdf_text(contents: bytes) -> str:
 
 
 def store_text_document(filename: str, text: str) -> TextDocument:
-    document = TextDocument(id=uuid4(), filename=filename, text=text) #object creation of TextDocument
-    _documents[document.id] = document
+    document = TextDocument(id=uuid4(), filename=filename, text=text)
+
+    with Session(get_engine()) as session:
+        session.add(
+            DocumentRow(id=document.id, filename=document.filename, text=document.text)
+        )
+        session.commit()
+
     return document
 
 
 def get_text_document(document_id: UUID) -> TextDocument | None:
-    return _documents.get(document_id)
+    with Session(get_engine()) as session:
+        row = session.get(DocumentRow, document_id)
+        if row is None:
+            return None
+
+        return TextDocument(id=row.id, filename=row.filename, text=row.text)
