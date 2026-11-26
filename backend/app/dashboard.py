@@ -1,0 +1,137 @@
+import logging
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
+from kombu.exceptions import OperationalError
+from pydantic import BaseModel, Field
+from redis.exceptions import RedisError
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.answers import AnswerProviderUnavailable, AnswerRequest, AnswerScore, GenerateRequest, GenerationScore, evaluate_answer, generate_answer
+from app.database import DatabaseConfigurationError, get_engine
+from app.evaluation import EmptyBenchmarkError, RetrievalBenchmark, UnknownEvaluationInputError, evaluate_benchmark
+from app.experiments import (
+    ExperimentDetail, ExperimentOptions, ExperimentSummary, TrialDetail, UnknownExperimentError,
+    create_experiment, get_experiment, get_trial, list_experiments, record_enqueue_failure,
+)
+from app.models import DatasetDocumentRow, DatasetRow, DatasetVersionRow, DocumentRow
+from app.retrieval import PipelineConfig
+from app.worker import run_experiment
+
+router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
+
+
+class DocumentSummary(BaseModel):
+    id: UUID
+    filename: str
+
+
+class DatasetSummary(BaseModel):
+    id: UUID
+    name: str
+    document_ids: list[UUID]
+
+
+class VersionSummary(BaseModel):
+    id: UUID
+    dataset_id: UUID
+    fingerprint: str
+    question_count: int
+
+
+class Workspace(BaseModel):
+    documents: list[DocumentSummary]
+    datasets: list[DatasetSummary]
+    versions: list[VersionSummary]
+
+
+@router.get("/workspace")
+def workspace() -> Workspace:
+    with Session(get_engine()) as session:
+        documents = [DocumentSummary(id=id_, filename=filename) for id_, filename in session.execute(
+            select(DocumentRow.id, DocumentRow.filename).order_by(DocumentRow.filename, DocumentRow.id)
+        )]
+        membership: dict[UUID, list[UUID]] = {}
+        for dataset_id, doc_id in session.execute(select(DatasetDocumentRow.dataset_id, DatasetDocumentRow.document_id).order_by(DatasetDocumentRow.document_id)):
+            membership.setdefault(dataset_id, []).append(doc_id)
+        datasets = [DatasetSummary(id=id_, name=name, document_ids=membership.get(id_, [])) for id_, name in session.execute(
+            select(DatasetRow.id, DatasetRow.name).order_by(DatasetRow.name, DatasetRow.id)
+        )]
+        versions = [VersionSummary(id=row.id, dataset_id=row.dataset_id, fingerprint=row.fingerprint, question_count=len(row.questions))
+                    for row in session.scalars(select(DatasetVersionRow).order_by(DatasetVersionRow.id))]
+    return Workspace(documents=documents, datasets=datasets, versions=versions)
+
+
+class RetrievalBenchmarkRequest(BaseModel):
+    dataset_version_id: UUID
+    top_k: int = Field(default=3, ge=1, le=20)
+    config: PipelineConfig = Field(default_factory=PipelineConfig)
+    question_ids: set[UUID] | None = Field(default=None, min_length=1)
+
+
+@router.post("/evaluations/retrieval/batch")
+def post_retrieval_benchmark(request: RetrievalBenchmarkRequest) -> RetrievalBenchmark:
+    return evaluate_benchmark(request.dataset_version_id, request.top_k, request.config, request.question_ids)
+
+
+@router.post("/evaluations/answer")
+def post_answer_evaluation(request: AnswerRequest) -> AnswerScore:
+    try:
+        return evaluate_answer(request)
+    except (UnknownEvaluationInputError, AnswerProviderUnavailable, SQLAlchemyError, DatabaseConfigurationError):
+        raise
+    except Exception as error:
+        logger.exception("Answer grading failed.")
+        raise HTTPException(502, "Answer grading failed. Check the API log.") from error
+
+
+@router.post("/evaluations/generate")
+def post_generate_answer(request: GenerateRequest) -> GenerationScore:
+    try:
+        return generate_answer(request)
+    except (UnknownEvaluationInputError, AnswerProviderUnavailable, SQLAlchemyError, DatabaseConfigurationError):
+        raise
+    except Exception as error:
+        logger.exception("Answer generation failed.")
+        raise HTTPException(502, "Answer generation failed. Check the API log.") from error
+
+
+@router.post("/experiments", status_code=202)
+def post_experiment(options: ExperimentOptions) -> ExperimentSummary:
+    experiment = create_experiment(options)
+    try:
+        run_experiment.apply_async(args=[str(experiment.id)], retry=False)
+    except (OperationalError, RedisError, OSError) as error:
+        record_enqueue_failure(experiment.id)
+        raise HTTPException(503, "The Redis job queue is unavailable.") from error
+    return experiment
+
+
+@router.get("/experiments")
+def experiments() -> list[ExperimentSummary]:
+    return list_experiments()
+
+
+@router.get("/experiments/{experiment_id}")
+def experiment(experiment_id: UUID) -> ExperimentDetail:
+    return get_experiment(experiment_id)
+
+
+@router.get("/experiments/{experiment_id}/trials/{number}")
+def trial(experiment_id: UUID, number: int) -> TrialDetail:
+    return get_trial(experiment_id, number)
+
+
+@router.get("/experiments/{experiment_id}/export")
+def export_config(experiment_id: UUID) -> JSONResponse:
+    recommendation = get_experiment(experiment_id).recommendation
+    if recommendation is None:
+        raise HTTPException(409, "This experiment has no recommendation yet.")
+    return JSONResponse(
+        recommendation.model_dump(mode="json"),
+        headers={"Content-Disposition": f'attachment; filename="ragopt-{experiment_id}.json"'},
+    )

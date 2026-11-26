@@ -4,13 +4,26 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "celery[redis]>=5.7.0",
     "fastapi>=0.165.0",
+    "optuna>=5.1.0",
     "pg8000>=1.31.6",
     "pypdf>=7.1.1",
     "python-multipart>=0.0.34",
     "qdrant-client[fastembed]>=1.20.0",
+    "rank-bm25>=0.2.2",
     "sqlalchemy>=2.1.9",
     "uvicorn>=0.54.0",
+]
+
+[project.optional-dependencies]
+answers = [
+    "langchain<1",
+    "langchain-community<0.4",
+    "langchain-core<1",
+    "langchain-openai<1",
+    "openai<3",
+    "ragas==0.3.1",
 ]
 
 [dependency-groups]

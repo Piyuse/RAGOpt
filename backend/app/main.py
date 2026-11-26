@@ -1,12 +1,15 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.database import check_database
-from app.dataset_questions import InvalidEvidenceError, add_dataset_question
+from app.answers import AnswerProviderUnavailable
+from app.dashboard import router
+from app.database import DatabaseConfigurationError, check_database
+from app.dataset_questions import InvalidEvidenceError, QuestionInput, add_dataset_question, add_dataset_questions
 from app.datasets import (
     UnknownDatasetError,
     UnknownDocumentError,
@@ -20,13 +23,38 @@ from app.documents import (
     store_text_document,
 )
 from app.evaluation import (
+    EmptyBenchmarkError,
     RetrievalEvaluation,
     UnknownEvaluationInputError,
     evaluate_retrieval,
 )
+from app.experiments import UnknownExperimentError
 from app.retrieval import SearchHit, retrieve_passages
 
 app = FastAPI(title="RAGOpt")
+app.include_router(router)
+
+
+@app.exception_handler(UnknownEvaluationInputError)
+@app.exception_handler(UnknownExperimentError)
+def handle_not_found(request: Request, error: Exception) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": str(error)})
+
+
+@app.exception_handler(EmptyBenchmarkError)
+def handle_empty_benchmark(request: Request, error: EmptyBenchmarkError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": str(error)})
+
+
+@app.exception_handler(AnswerProviderUnavailable)
+def handle_provider_unavailable(request: Request, error: AnswerProviderUnavailable) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(error)})
+
+
+@app.exception_handler(SQLAlchemyError)
+@app.exception_handler(DatabaseConfigurationError)
+def handle_database_error(request: Request, error: Exception) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": "Database unavailable."})
 
 
 class HealthResponse(BaseModel):
@@ -198,6 +226,15 @@ class DatasetQuestionCreateResponse(BaseModel):
     dataset_id: UUID
 
 
+class DatasetQuestionImportRequest(BaseModel):
+    questions: list[DatasetQuestionCreateRequest] = Field(min_length=1, max_length=250)
+
+
+class DatasetQuestionImportResponse(BaseModel):
+    dataset_id: UUID
+    question_ids: list[UUID]
+
+
 @app.post("/api/datasets/{dataset_id}/questions", status_code=201)
 def post_dataset_question(
     dataset_id: UUID, request: DatasetQuestionCreateRequest
@@ -217,6 +254,25 @@ def post_dataset_question(
         raise HTTPException(status_code=503, detail="Database unavailable.") from error
 
     return DatasetQuestionCreateResponse(id=question_id, dataset_id=dataset_id)
+
+
+@app.post("/api/datasets/{dataset_id}/questions/import", status_code=201)
+def import_dataset_questions(
+    dataset_id: UUID, request: DatasetQuestionImportRequest
+) -> DatasetQuestionImportResponse:
+    try:
+        question_ids = add_dataset_questions(dataset_id, [
+            QuestionInput(
+                item.question, item.reference_answer,
+                [(span.document_id, span.quote) for span in item.evidence],
+            ) for item in request.questions
+        ])
+    except UnknownDatasetError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except InvalidEvidenceError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    return DatasetQuestionImportResponse(dataset_id=dataset_id, question_ids=question_ids)
 
 
 class RetrievalEvaluationRequest(BaseModel):
