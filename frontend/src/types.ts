@@ -4,7 +4,7 @@ export type Version = { id: string; dataset_id: string; fingerprint: string; que
 export type Workspace = { documents: DocumentItem[]; datasets: Dataset[]; versions: Version[] };
 export type Pipeline = {
   chunking: string; chunk_size: number; chunk_overlap: number; embedding_model: string;
-  retrieval: string; reranker: string;
+  retrieval: "dense" | "bm25" | "hybrid"; reranker: string;
 };
 export type Metrics = {
   mean_recall_at_k: number; mrr_at_k: number; mean_ndcg_at_k: number;
