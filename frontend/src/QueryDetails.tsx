@@ -17,10 +17,10 @@ export default function QueryDetails({ result, names, run, trial }: {
     setGenerated(null);
     setMessage("");
     try {
-      setGenerated(await api<Generation>("/api/evaluations/generate", {
-        dataset_version_id: run.dataset_version_id, question_id: result.question_id,
-        config: trial.config, top_k: run.options.top_k, use_ragas: ragas,
-      }));
+      setGenerated(await api<Generation>(
+        `/api/experiments/${run.id}/trials/${trial.number}/answer`,
+        { question_id: result.question_id, use_ragas: ragas },
+      ));
     } catch (error) { setMessage(errorMessage(error)); }
     finally { setPending(false); }
   }
@@ -46,8 +46,17 @@ export default function QueryDetails({ result, names, run, trial }: {
     </div>
     <p role="status" className="feedback">{message}</p>
     {generated && <div className="evidence-form">
-      <p>{generated.answer}</p>
-      <small>{generated.model} · Token F1 {percent(generated.token_f1)} · Ragas {percent(generated.ragas_factual_correctness)} · Citation accuracy {percent(generated.citation_accuracy)} · {generated.generation_latency_ms.toFixed(0)} ms
+      <div className="grid gap-3 md:grid-cols-2">
+        <div>
+          <h3>Reference answer</h3>
+          <p className="whitespace-pre-wrap break-words">{generated.reference_answer}</p>
+        </div>
+        <div>
+          <h3>Generated answer</h3>
+          <p className="whitespace-pre-wrap break-words">{generated.answer}</p>
+        </div>
+      </div>
+      <small>{generated.model} · Token F1 (word overlap) {percent(generated.token_f1)} · Ragas factual correctness {percent(generated.ragas_factual_correctness)} · Citation accuracy {percent(generated.citation_accuracy)} · {generated.generation_latency_ms.toFixed(0)} ms
         {generated.estimated_generation_cost_usd !== null && ` · $${generated.estimated_generation_cost_usd.toFixed(6)}`}</small>
       {!!generated.flags.length && <p>{generated.flags.map((flag) => flag.replaceAll("_", " ")).join(" · ")}</p>}
       {!!generated.citations.length && <ul className="version-list">{generated.citations.map((citation) => (

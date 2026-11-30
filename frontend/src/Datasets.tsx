@@ -102,8 +102,9 @@ function QuestionForm({ dataset, workspace, pending, submit }: {
   const [evidenceCount, setEvidenceCount] = useState(1);
   return <form className="mt-4 grid gap-3" onSubmit={(event) => void submit(event, async (form) => {
     const answer = String(form.get("reference_answer") ?? "").trim();
+    if (!answer) throw new Error("Enter a reference answer.");
     await api(`/api/datasets/${dataset.id}/questions`, {
-      question: form.get("question"), reference_answer: answer || null,
+      question: form.get("question"), reference_answer: answer,
       evidence: Array.from({ length: evidenceCount }, (_, index) => ({
         document_id: form.get(`document-${index}`), quote: form.get(`quote-${index}`),
       })),
@@ -111,7 +112,7 @@ function QuestionForm({ dataset, workspace, pending, submit }: {
     return "Saved the evaluation question.";
   })}>
     <label>Question<input name="question" required maxLength={500} /></label>
-    <label>Reference answer (optional)<input name="reference_answer" maxLength={2000} /></label>
+    <label>Reference answer<textarea name="reference_answer" required maxLength={2000} rows={2} /></label>
     {Array.from({ length: evidenceCount }, (_, index) => (
       <div className="evidence-form" key={index}>
         <label>Evidence document<select name={`document-${index}`} required>

@@ -38,7 +38,7 @@ export type QueryResult = {
 };
 export type TrialDetail = Trial & { result: (Metrics & { results: QueryResult[] }) | null };
 export type Generation = {
-  answer: string; model: string; token_f1: number | null; ragas_factual_correctness: number | null;
+  answer: string; reference_answer: string | null; model: string; token_f1: number | null; ragas_factual_correctness: number | null;
   citation_accuracy: number | null; generation_latency_ms: number; estimated_generation_cost_usd: number | null;
   flags: string[];
   citations: { document_id: string; start_offset: number; end_offset: number }[];

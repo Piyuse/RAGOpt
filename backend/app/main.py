@@ -217,7 +217,9 @@ class DatasetQuestionCreateRequest(BaseModel):
     question: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
     ]
-    reference_answer: str | None = Field(default=None, max_length=2000)
+    reference_answer: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+    ]
     evidence: list[EvidenceInput] = Field(min_length=1, max_length=20)
 
 

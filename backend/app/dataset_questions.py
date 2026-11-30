@@ -17,7 +17,7 @@ class InvalidEvidenceError(Exception):
 @dataclass(frozen=True)
 class QuestionInput:
     question: str
-    reference_answer: str | None
+    reference_answer: str
     evidence: list[tuple[UUID, str]]
 
 
@@ -48,7 +48,7 @@ def find_evidence_span(text: str, quote: str) -> tuple[int, int]:
 def add_dataset_question(
     dataset_id: UUID,
     question: str,
-    reference_answer: str | None,
+    reference_answer: str,
     evidence: list[tuple[UUID, str]],
 ) -> UUID:
     return add_dataset_questions(dataset_id, [QuestionInput(question, reference_answer, evidence)])[0]

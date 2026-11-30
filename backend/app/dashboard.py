@@ -10,7 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.answers import AnswerProviderUnavailable, AnswerRequest, AnswerScore, GenerateRequest, GenerationScore, evaluate_answer, generate_answer
+from app.answers import (
+    AnswerProviderUnavailable, AnswerRequest, AnswerScore, GenerateRequest, GenerationScore,
+    MissingReferenceAnswerError, TrialAnswerRequest, evaluate_answer, generate_answer, generate_trial_answer,
+)
 from app.database import DatabaseConfigurationError, get_engine
 from app.evaluation import EmptyBenchmarkError, RetrievalBenchmark, UnknownEvaluationInputError, evaluate_benchmark
 from app.experiments import (
@@ -124,6 +127,23 @@ def experiment(experiment_id: UUID) -> ExperimentDetail:
 @router.get("/experiments/{experiment_id}/trials/{number}")
 def trial(experiment_id: UUID, number: int) -> TrialDetail:
     return get_trial(experiment_id, number)
+
+
+@router.post("/experiments/{experiment_id}/trials/{number}/answer")
+def post_trial_answer(experiment_id: UUID, number: int, request: TrialAnswerRequest) -> GenerationScore:
+    saved_trial = get_trial(experiment_id, number)
+    if saved_trial.result is None:
+        raise HTTPException(409, "This trial has no saved retrieval results.")
+
+    try:
+        return generate_trial_answer(saved_trial.result, request)
+    except MissingReferenceAnswerError as error:
+        raise HTTPException(422, str(error)) from error
+    except (UnknownEvaluationInputError, AnswerProviderUnavailable, SQLAlchemyError, DatabaseConfigurationError):
+        raise
+    except Exception as error:
+        logger.exception("Trial answer generation or grading failed.")
+        raise HTTPException(502, "Answer generation or grading failed. Check the API log.") from error
 
 
 @router.get("/experiments/{experiment_id}/export")
