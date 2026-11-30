@@ -10,12 +10,29 @@ class Base(DeclarativeBase):
     pass
 
 
+class UserRow(Base):
+    __tablename__ = "users"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+
+
+class SessionRow(Base):
+    __tablename__ = "user_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class DocumentRow(Base):
     __tablename__ = "documents"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     filename: Mapped[str] = mapped_column(Text)
     text: Mapped[str] = mapped_column(Text)
+    owner_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
 
 
 class DatasetRow(Base):
@@ -23,6 +40,7 @@ class DatasetRow(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
+    owner_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
 
 
 class DatasetDocumentRow(Base):

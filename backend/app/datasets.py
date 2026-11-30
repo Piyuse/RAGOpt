@@ -23,19 +23,19 @@ class UnknownDocumentError(Exception):
     pass
 
 
-def create_dataset(name: str, document_ids: set[UUID]) -> UUID:
+def create_dataset(name: str, document_ids: set[UUID], owner_id: UUID) -> UUID:
     dataset_id = uuid4()
 
     with Session(get_engine()) as session, session.begin():
         existing_ids = set(
             session.scalars(
-                select(DocumentRow.id).where(DocumentRow.id.in_(document_ids))
+                select(DocumentRow.id).where(DocumentRow.id.in_(document_ids), DocumentRow.owner_id == owner_id)
             )
         )
         if existing_ids != document_ids:
             raise UnknownDocumentError("One or more document IDs were not found.")
 
-        session.add(DatasetRow(id=dataset_id, name=name))
+        session.add(DatasetRow(id=dataset_id, name=name, owner_id=owner_id))
         session.flush()
 
         session.add_all(

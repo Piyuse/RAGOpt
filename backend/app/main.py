@@ -2,11 +2,14 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.answers import AnswerProviderUnavailable
+from app.auth import CurrentUser, router as auth_router
 from app.dashboard import router
 from app.database import DatabaseConfigurationError, check_database
 from app.dataset_questions import InvalidEvidenceError, QuestionInput, add_dataset_question, add_dataset_questions
@@ -29,10 +32,23 @@ from app.evaluation import (
     evaluate_retrieval,
 )
 from app.experiments import UnknownExperimentError
+from app.ownership import require_dataset, require_version
 from app.retrieval import SearchHit, retrieve_passages
 
 app = FastAPI(title="RAGOpt")
+app.include_router(auth_router)
 app.include_router(router)
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_validation(request: Request, error: RequestValidationError) -> JSONResponse:
+    if request.url.path in {"/api/auth/signup", "/api/auth/login"}:
+        detail = (
+            "Enter a valid email and a password between 12 and 128 characters."
+            if request.url.path.endswith("/signup") else "Enter a valid email and password."
+        )
+        return JSONResponse(status_code=422, content={"detail": detail})
+    return await request_validation_exception_handler(request, error)
 
 
 @app.exception_handler(UnknownEvaluationInputError)
@@ -91,7 +107,7 @@ class DocumentUploadResponse(BaseModel):
 
 
 @app.post("/api/documents", status_code=201)
-def upload_document(file: UploadFile) -> DocumentUploadResponse:
+def upload_document(file: UploadFile, user: CurrentUser) -> DocumentUploadResponse:
     filename = file.filename or ""
     _, dot, suffix = filename.lower().rpartition(".")
     extension = dot + suffix if dot else ""
@@ -123,7 +139,7 @@ def upload_document(file: UploadFile) -> DocumentUploadResponse:
         raise HTTPException(status_code=400, detail="The file is empty.")
 
     try:
-        document = store_text_document(filename, text)
+        document = store_text_document(filename, text, user.id)
     except (KeyError, SQLAlchemyError) as error:
         raise HTTPException(status_code=503, detail="Database unavailable.") from error
 
@@ -137,13 +153,13 @@ class SearchRequest(BaseModel):
 
 
 @app.post("/api/search")
-def search_document(request: SearchRequest) -> list[SearchHit]:
+def search_document(request: SearchRequest, user: CurrentUser) -> list[SearchHit]:
     question = request.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Enter a question.")
 
     try:
-        document = get_text_document(request.document_id)
+        document = get_text_document(request.document_id, user.id)
     except (KeyError, SQLAlchemyError) as error:
         raise HTTPException(status_code=503, detail="Database unavailable.") from error
 
@@ -167,9 +183,9 @@ class DatasetCreateResponse(BaseModel):
 
 
 @app.post("/api/datasets", status_code=201)
-def post_dataset(request: DatasetCreateRequest) -> DatasetCreateResponse:
+def post_dataset(request: DatasetCreateRequest, user: CurrentUser) -> DatasetCreateResponse:
     try:
-        dataset_id = create_dataset(request.name, request.document_ids)
+        dataset_id = create_dataset(request.name, request.document_ids, user.id)
     except UnknownDocumentError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except (KeyError, SQLAlchemyError) as error:
@@ -191,7 +207,8 @@ class DatasetVersionResponse(BaseModel):
 
 
 @app.post("/api/datasets/{dataset_id}/versions", status_code=201)
-def post_dataset_version(dataset_id: UUID) -> DatasetVersionResponse:
+def post_dataset_version(dataset_id: UUID, user: CurrentUser) -> DatasetVersionResponse:
+    require_dataset(dataset_id, user.id)
     try:
         version = create_dataset_version(dataset_id)
     except UnknownDatasetError as error:
@@ -239,8 +256,9 @@ class DatasetQuestionImportResponse(BaseModel):
 
 @app.post("/api/datasets/{dataset_id}/questions", status_code=201)
 def post_dataset_question(
-    dataset_id: UUID, request: DatasetQuestionCreateRequest
+    dataset_id: UUID, request: DatasetQuestionCreateRequest, user: CurrentUser
 ) -> DatasetQuestionCreateResponse:
+    require_dataset(dataset_id, user.id)
     try:
         question_id = add_dataset_question(
             dataset_id,
@@ -260,8 +278,9 @@ def post_dataset_question(
 
 @app.post("/api/datasets/{dataset_id}/questions/import", status_code=201)
 def import_dataset_questions(
-    dataset_id: UUID, request: DatasetQuestionImportRequest
+    dataset_id: UUID, request: DatasetQuestionImportRequest, user: CurrentUser
 ) -> DatasetQuestionImportResponse:
+    require_dataset(dataset_id, user.id)
     try:
         question_ids = add_dataset_questions(dataset_id, [
             QuestionInput(
@@ -285,8 +304,9 @@ class RetrievalEvaluationRequest(BaseModel):
 
 @app.post("/api/evaluations/retrieval")
 def post_retrieval_evaluation(
-    request: RetrievalEvaluationRequest,
+    request: RetrievalEvaluationRequest, user: CurrentUser,
 ) -> RetrievalEvaluation:
+    require_version(request.dataset_version_id, user.id)
     try:
         return evaluate_retrieval(
             request.dataset_version_id, request.question_id, request.top_k

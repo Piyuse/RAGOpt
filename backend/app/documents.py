@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_engine
@@ -37,21 +38,21 @@ def extract_pdf_text(contents: bytes) -> str:
     return text
 
 
-def store_text_document(filename: str, text: str) -> TextDocument:
+def store_text_document(filename: str, text: str, owner_id: UUID) -> TextDocument:
     document = TextDocument(id=uuid4(), filename=filename, text=text)
 
     with Session(get_engine()) as session:
         session.add(
-            DocumentRow(id=document.id, filename=document.filename, text=document.text)
+            DocumentRow(id=document.id, filename=document.filename, text=document.text, owner_id=owner_id)
         )
         session.commit()
 
     return document
 
 
-def get_text_document(document_id: UUID) -> TextDocument | None:
+def get_text_document(document_id: UUID, owner_id: UUID) -> TextDocument | None:
     with Session(get_engine()) as session:
-        row = session.get(DocumentRow, document_id)
+        row = session.scalar(select(DocumentRow).where(DocumentRow.id == document_id, DocumentRow.owner_id == owner_id))
         if row is None:
             return None
 

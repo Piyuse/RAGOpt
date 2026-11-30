@@ -14,6 +14,7 @@ from app.answers import (
     AnswerProviderUnavailable, AnswerRequest, AnswerScore, GenerateRequest, GenerationScore,
     MissingReferenceAnswerError, TrialAnswerRequest, evaluate_answer, generate_answer, generate_trial_answer,
 )
+from app.auth import CurrentUser
 from app.database import DatabaseConfigurationError, get_engine
 from app.evaluation import EmptyBenchmarkError, RetrievalBenchmark, UnknownEvaluationInputError, evaluate_benchmark
 from app.experiments import (
@@ -21,6 +22,7 @@ from app.experiments import (
     create_experiment, get_experiment, get_trial, list_experiments, record_enqueue_failure,
 )
 from app.models import DatasetDocumentRow, DatasetRow, DatasetVersionRow, DocumentRow
+from app.ownership import require_experiment, require_version
 from app.retrieval import PipelineConfig
 from app.worker import run_experiment
 
@@ -53,19 +55,27 @@ class Workspace(BaseModel):
 
 
 @router.get("/workspace")
-def workspace() -> Workspace:
+def workspace(user: CurrentUser) -> Workspace:
     with Session(get_engine()) as session:
         documents = [DocumentSummary(id=id_, filename=filename) for id_, filename in session.execute(
-            select(DocumentRow.id, DocumentRow.filename).order_by(DocumentRow.filename, DocumentRow.id)
+            select(DocumentRow.id, DocumentRow.filename).where(DocumentRow.owner_id == user.id)
+            .order_by(DocumentRow.filename, DocumentRow.id)
         )]
         membership: dict[UUID, list[UUID]] = {}
-        for dataset_id, doc_id in session.execute(select(DatasetDocumentRow.dataset_id, DatasetDocumentRow.document_id).order_by(DatasetDocumentRow.document_id)):
+        links = select(DatasetDocumentRow.dataset_id, DatasetDocumentRow.document_id).join(
+            DatasetRow, DatasetDocumentRow.dataset_id == DatasetRow.id
+        ).where(DatasetRow.owner_id == user.id).order_by(DatasetDocumentRow.document_id)
+        for dataset_id, doc_id in session.execute(links):
             membership.setdefault(dataset_id, []).append(doc_id)
         datasets = [DatasetSummary(id=id_, name=name, document_ids=membership.get(id_, [])) for id_, name in session.execute(
-            select(DatasetRow.id, DatasetRow.name).order_by(DatasetRow.name, DatasetRow.id)
+            select(DatasetRow.id, DatasetRow.name).where(DatasetRow.owner_id == user.id)
+            .order_by(DatasetRow.name, DatasetRow.id)
         )]
+        owned_versions = select(DatasetVersionRow).join(DatasetRow, DatasetVersionRow.dataset_id == DatasetRow.id).where(
+            DatasetRow.owner_id == user.id
+        ).order_by(DatasetVersionRow.id)
         versions = [VersionSummary(id=row.id, dataset_id=row.dataset_id, fingerprint=row.fingerprint, question_count=len(row.questions))
-                    for row in session.scalars(select(DatasetVersionRow).order_by(DatasetVersionRow.id))]
+                    for row in session.scalars(owned_versions)]
     return Workspace(documents=documents, datasets=datasets, versions=versions)
 
 
@@ -77,12 +87,14 @@ class RetrievalBenchmarkRequest(BaseModel):
 
 
 @router.post("/evaluations/retrieval/batch")
-def post_retrieval_benchmark(request: RetrievalBenchmarkRequest) -> RetrievalBenchmark:
+def post_retrieval_benchmark(request: RetrievalBenchmarkRequest, user: CurrentUser) -> RetrievalBenchmark:
+    require_version(request.dataset_version_id, user.id)
     return evaluate_benchmark(request.dataset_version_id, request.top_k, request.config, request.question_ids)
 
 
 @router.post("/evaluations/answer")
-def post_answer_evaluation(request: AnswerRequest) -> AnswerScore:
+def post_answer_evaluation(request: AnswerRequest, user: CurrentUser) -> AnswerScore:
+    require_version(request.dataset_version_id, user.id)
     try:
         return evaluate_answer(request)
     except (UnknownEvaluationInputError, AnswerProviderUnavailable, SQLAlchemyError, DatabaseConfigurationError):
@@ -93,7 +105,8 @@ def post_answer_evaluation(request: AnswerRequest) -> AnswerScore:
 
 
 @router.post("/evaluations/generate")
-def post_generate_answer(request: GenerateRequest) -> GenerationScore:
+def post_generate_answer(request: GenerateRequest, user: CurrentUser) -> GenerationScore:
+    require_version(request.dataset_version_id, user.id)
     try:
         return generate_answer(request)
     except (UnknownEvaluationInputError, AnswerProviderUnavailable, SQLAlchemyError, DatabaseConfigurationError):
@@ -104,7 +117,8 @@ def post_generate_answer(request: GenerateRequest) -> GenerationScore:
 
 
 @router.post("/experiments", status_code=202)
-def post_experiment(options: ExperimentOptions) -> ExperimentSummary:
+def post_experiment(options: ExperimentOptions, user: CurrentUser) -> ExperimentSummary:
+    require_version(options.dataset_version_id, user.id)
     experiment = create_experiment(options)
     try:
         run_experiment.apply_async(args=[str(experiment.id)], retry=False)
@@ -115,22 +129,25 @@ def post_experiment(options: ExperimentOptions) -> ExperimentSummary:
 
 
 @router.get("/experiments")
-def experiments() -> list[ExperimentSummary]:
-    return list_experiments()
+def experiments(user: CurrentUser) -> list[ExperimentSummary]:
+    return list_experiments(user.id)
 
 
 @router.get("/experiments/{experiment_id}")
-def experiment(experiment_id: UUID) -> ExperimentDetail:
+def experiment(experiment_id: UUID, user: CurrentUser) -> ExperimentDetail:
+    require_experiment(experiment_id, user.id)
     return get_experiment(experiment_id)
 
 
 @router.get("/experiments/{experiment_id}/trials/{number}")
-def trial(experiment_id: UUID, number: int) -> TrialDetail:
+def trial(experiment_id: UUID, number: int, user: CurrentUser) -> TrialDetail:
+    require_experiment(experiment_id, user.id)
     return get_trial(experiment_id, number)
 
 
 @router.post("/experiments/{experiment_id}/trials/{number}/answer")
-def post_trial_answer(experiment_id: UUID, number: int, request: TrialAnswerRequest) -> GenerationScore:
+def post_trial_answer(experiment_id: UUID, number: int, request: TrialAnswerRequest, user: CurrentUser) -> GenerationScore:
+    require_experiment(experiment_id, user.id)
     saved_trial = get_trial(experiment_id, number)
     if saved_trial.result is None:
         raise HTTPException(409, "This trial has no saved retrieval results.")
@@ -147,7 +164,8 @@ def post_trial_answer(experiment_id: UUID, number: int, request: TrialAnswerRequ
 
 
 @router.get("/experiments/{experiment_id}/export")
-def export_config(experiment_id: UUID) -> JSONResponse:
+def export_config(experiment_id: UUID, user: CurrentUser) -> JSONResponse:
+    require_experiment(experiment_id, user.id)
     recommendation = get_experiment(experiment_id).recommendation
     if recommendation is None:
         raise HTTPException(409, "This experiment has no recommendation yet.")

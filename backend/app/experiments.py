@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_engine
 from app.evaluation import EmptyBenchmarkError, RetrievalBenchmark, UnknownEvaluationInputError, evaluate_questions, load_benchmark
-from app.models import DatasetVersionRow, ExperimentRow, TrialRow
+from app.models import DatasetRow, DatasetVersionRow, ExperimentRow, TrialRow
 from app.retrieval import BASELINE_CONFIG, COMPARISON_CANDIDATE_POOL_SIZE, PipelineConfig
 
 logger = logging.getLogger(__name__)
@@ -134,9 +134,13 @@ def create_experiment(options: ExperimentOptions) -> ExperimentSummary:
         return summary(row)
 
 
-def list_experiments() -> list[ExperimentSummary]:
+def list_experiments(owner_id: UUID) -> list[ExperimentSummary]:
     with Session(get_engine()) as session:
-        rows = session.scalars(select(ExperimentRow).order_by(ExperimentRow.created_at.desc()).limit(100))
+        rows = session.scalars(
+            select(ExperimentRow).join(DatasetVersionRow, ExperimentRow.version_id == DatasetVersionRow.id)
+            .join(DatasetRow, DatasetVersionRow.dataset_id == DatasetRow.id)
+            .where(DatasetRow.owner_id == owner_id).order_by(ExperimentRow.created_at.desc()).limit(100)
+        )
         return [summary(row) for row in rows]
 
 
