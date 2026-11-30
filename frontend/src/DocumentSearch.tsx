@@ -41,6 +41,15 @@ export default function DocumentSearch({ documentId }: DocumentSearchProps) {
   const [message, setMessage] = useState("");
   const [searching, setSearching] = useState(false);
 
+  async function copyPassage(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage("Passage copied.");
+    } catch {
+      setMessage("Could not copy automatically. Select the passage text and press Ctrl+C.");
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const query = question.trim();
@@ -85,14 +94,19 @@ export default function DocumentSearch({ documentId }: DocumentSearchProps) {
       <p role="status">{message}</p>
 
       {hits.length > 0 && (
-        <ol>
+        <ol className="hit-list">
           {hits.map((hit) => (
             <li key={hit.start}>
               <strong>{hit.filename}</strong>
               <p>{hit.text}</p>
-              <small>
-                Similarity {hit.score.toFixed(3)} · Characters {hit.start}–{hit.end}
-              </small>
+              <div className="flex flex-wrap items-center gap-2">
+                <small>
+                  Similarity {hit.score.toFixed(3)} · Characters {hit.start}–{hit.end}
+                </small>
+                <button className="secondary" type="button" onClick={() => void copyPassage(hit.text)}>
+                  Copy passage
+                </button>
+              </div>
             </li>
           ))}
         </ol>

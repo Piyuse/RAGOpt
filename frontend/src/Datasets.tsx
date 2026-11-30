@@ -120,7 +120,7 @@ function QuestionForm({ dataset, workspace, pending, submit }: {
             <option key={document.id} value={document.id}>{document.filename}</option>
           ))}
         </select></label>
-        <label>Exact evidence quote<textarea name={`quote-${index}`} required maxLength={2000} rows={2} /></label>
+        <label>Exact evidence quote {index + 1}<textarea name={`quote-${index}`} required maxLength={2000} rows={2} /></label>
       </div>
     ))}
     <div className="flex flex-wrap gap-2">

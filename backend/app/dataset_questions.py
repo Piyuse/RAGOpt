@@ -61,24 +61,28 @@ def add_dataset_questions(dataset_id: UUID, questions: list[QuestionInput]) -> l
             raise UnknownDatasetError("Dataset not found.")
 
         rows = session.execute(
-            select(DocumentRow.id, DocumentRow.text)
+            select(DocumentRow.id, DocumentRow.filename, DocumentRow.text)
             .join(DatasetDocumentRow, DatasetDocumentRow.document_id == DocumentRow.id)
             .where(DatasetDocumentRow.dataset_id == dataset_id, DocumentRow.id.in_(requested_ids))
         )
-        document_texts = {document_id: text for document_id, text in rows}
-        return [save_question(session, dataset_id, item, document_texts) for item in questions]
+        documents = {document_id: (filename, text) for document_id, filename, text in rows}
+        return [save_question(session, dataset_id, item, documents) for item in questions]
 
 
 def save_question(
-    session: Session, dataset_id: UUID, item: QuestionInput, document_texts: dict[UUID, str]
+    session: Session, dataset_id: UUID, item: QuestionInput, documents: dict[UUID, tuple[str, str]]
 ) -> UUID:
     question_id = uuid4()
     spans: set[tuple[UUID, int, int]] = set()
-    for document_id, quote in item.evidence:
-        text = document_texts.get(document_id)
-        if text is None:
-            raise InvalidEvidenceError("Evidence must come from this dataset.")
-        start, end = find_evidence_span(text, quote)
+    for index, (document_id, quote) in enumerate(item.evidence, start=1):
+        document = documents.get(document_id)
+        if document is None:
+            raise InvalidEvidenceError(f"Evidence {index}: Select a document from this dataset.")
+        filename, text = document
+        try:
+            start, end = find_evidence_span(text, quote)
+        except InvalidEvidenceError as error:
+            raise InvalidEvidenceError(f'Evidence {index} in "{filename}": {error}') from error
         spans.add((document_id, start, end))
 
     session.add(DatasetQuestionRow(
