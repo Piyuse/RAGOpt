@@ -126,7 +126,9 @@ For several questions at once, select a dataset and open **Import questions from
 - **Recommendations** follow the selected Optuna objective and any latency or cost limit. Trial 0 is the fixed dense baseline and counts toward the trial budget. Optional holdout questions are selected from the frozen version by the experiment seed and excluded from tuning.
 - **Export** contains the chosen pipeline, dataset fingerprint, K, seed, experiment options, and metrics. Pass the exported `config` and its K to `POST /api/evaluations/retrieval/batch` to rerun batch retrieval. Set `question_ids` to the exported tuning or holdout IDs to replay that split.
 
-On the same dataset version, Optuna varies fixed-window or paragraph-aware chunking, overlap, two FastEmbed models, BM25+ or dense or hybrid retrieval, and optional term-coverage reranking. Hybrid uses reciprocal rank fusion. Qdrant is the vector backend.
+On the same dataset version, Optuna varies fixed-window or paragraph-aware chunking, overlap, two FastEmbed models, BM25+ or dense or hybrid retrieval, and optional term-coverage or cross-encoder reranking. Hybrid uses reciprocal rank fusion. Qdrant is the vector backend.
+
+For a controlled reranker comparison, run at least six trials. Trial 4 runs hybrid search with a pool of up to 60 candidates, and Trial 5 uses the same settings plus the `Xenova/ms-marco-MiniLM-L-6-v2` cross-encoder. Compare the same questions and inspect their ranks, mean nDCG, and p95 query latency. The cross-encoder downloads on first use and runs on the worker's CPU. Its per-query inference is included in p95 latency.
 
 ## Optional answers and Ragas
 

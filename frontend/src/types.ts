@@ -5,6 +5,7 @@ export type Workspace = { documents: DocumentItem[]; datasets: Dataset[]; versio
 export type Pipeline = {
   chunking: string; chunk_size: number; chunk_overlap: number; embedding_model: string;
   retrieval: "dense" | "bm25" | "hybrid"; reranker: string;
+  cross_encoder_model?: string; candidate_pool_size?: number | null;
 };
 export type Metrics = {
   mean_recall_at_k: number; mrr_at_k: number; mean_ndcg_at_k: number;
@@ -22,6 +23,7 @@ export type ExperimentSummary = {
 export type Trial = { number: number; config: Pipeline; metrics: Metrics | null; error: string | null };
 export type Experiment = ExperimentSummary & {
   trials: Trial[];
+  decision?: { factor: "accuracy" | "latency" | "cost" | "limits" | "tie" | "baseline_selected" | "baseline_unavailable" } | null;
   recommendation: {
     trial_number: number; config: Pipeline; metrics: Metrics; holdout_question_ids: string[];
     holdout_metrics: Metrics | null; holdout_baseline_metrics: Metrics | null;

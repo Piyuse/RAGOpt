@@ -1,19 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, errorMessage } from "./api";
+import { embeddingLabel, money, percent, rerankerLabel, retrievalLabels } from "./experimentComparison";
+import ExperimentInsights from "./ExperimentInsights";
+import QuestionComparison from "./QuestionComparison";
 import QueryDetails from "./QueryDetails";
-import type { Experiment, ExperimentOptions, ExperimentSummary, Pipeline, TrialDetail, Workspace } from "./types";
-
-const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
-const money = (value: number | null) => value === null ? "—" : `$${value.toFixed(6)}`;
-const retrievalLabels: Record<Pipeline["retrieval"], string> = {
-  dense: "Dense vector search",
-  bm25: "BM25+ keyword search",
-  hybrid: "Hybrid search (dense + BM25+)",
-};
-
-function embeddingLabel(config: Pipeline) {
-  return config.retrieval === "bm25" ? "None needed for BM25+" : config.embedding_model;
-}
+import type { Experiment, ExperimentOptions, ExperimentSummary, TrialDetail, Workspace } from "./types";
 
 export default function Experiments({ workspace }: { workspace: Workspace }) {
   const [runs, setRuns] = useState<ExperimentSummary[]>([]);
@@ -89,7 +80,6 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
 
   const best = run?.recommendation;
   const trial = selectedTrial && selectedTrial.runId === run?.id ? selectedTrial.detail : null;
-  const baseline = run?.trials.find((item) => item.number === 0);
   const labeled = workspace.versions.filter((version) => version.question_count > 0);
   const datasetNames = new Map(workspace.datasets.map((dataset) => [dataset.id, dataset.name]));
   const filenameById = new Map(workspace.documents.map((document) => [document.id, document.filename]));
@@ -160,21 +150,7 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
             <div className="progress-row"><progress max={run.options.trial_budget} value={run.trials.length} aria-label="Trials completed" />
               <span>{run.trials.length} / {run.options.trial_budget} trials</span></div>
             {run.error && <p role="status" className="feedback">{run.error}</p>}
-            {best && <div className="recommendation">
-              <div><p className="kicker">Recommended configuration</p>
-                <strong>Trial {best.trial_number}</strong>
-                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1 text-sm">
-                  <dt className="font-semibold">Search strategy</dt>
-                  <dd>{retrievalLabels[best.config.retrieval]}</dd>
-                  <dt className="font-semibold">Embedding model</dt>
-                  <dd className="break-all">{embeddingLabel(best.config)}</dd>
-                </dl>
-                {baseline?.metrics && <p>Baseline nDCG {percent(baseline.metrics.mean_ndcg_at_k)}</p>}
-                {best.holdout_metrics && <p>Holdout nDCG {percent(best.holdout_metrics.mean_ndcg_at_k)}
-                  {best.holdout_baseline_metrics && ` · baseline ${percent(best.holdout_baseline_metrics.mean_ndcg_at_k)}`}</p>}
-              </div>
-              <a className="button-link secondary" href={`/api/experiments/${run.id}/export`}>Export JSON</a>
-            </div>}
+            <ExperimentInsights run={run} />
             {run.trials.length > 0 && <div className="table-scroll"><table>
               <thead><tr><th>Trial</th><th>Pipeline</th><th>nDCG</th><th>Recall</th><th>MRR</th><th>p95</th><th>Cost</th></tr></thead>
               <tbody>{run.trials.map((item) => <tr key={item.number}>
@@ -186,7 +162,8 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
                   }
                   catch (error) { setMessage(errorMessage(error)); }
                 }}>{item.number === 0 ? "Baseline" : `Trial ${item.number}`}</button></td>
-                <td><strong>{retrievalLabels[item.config.retrieval]}</strong><small>{item.config.chunking} · {item.config.chunk_size} chars</small></td>
+                <td><strong>{retrievalLabels[item.config.retrieval]}</strong><small>{item.config.chunking} · {item.config.chunk_size} chars</small>
+                  <small>{item.config.reranker === "cross_encoder" ? "Cross-encoder" : rerankerLabel(item.config)}</small></td>
                 {item.metrics ? <>
                   <td><span className="metric-bar"><span style={{ width: percent(item.metrics.mean_ndcg_at_k) }} /></span>{percent(item.metrics.mean_ndcg_at_k)}</td>
                   <td>{percent(item.metrics.mean_recall_at_k)}</td><td>{percent(item.metrics.mrr_at_k)}</td>
@@ -196,10 +173,12 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
             </table></div>}
           </>}
         </section>
+        {run && run.trials.some((item) => item.metrics) && <QuestionComparison key={run.id} run={run} />}
         {run && trial && <section className="panel">
           <div className="panel-heading"><h2>Trial {trial.number} · query details</h2>
             <button className="secondary" onClick={() => setSelectedTrial(null)}>Close</button></div>
-          <p className="muted">{embeddingLabel(trial.config)} · {trial.config.reranker.replaceAll("_", " ")} · {trial.config.chunk_overlap} char overlap</p>
+          <p className="muted">{embeddingLabel(trial.config)} · Reranker {rerankerLabel(trial.config)} · {trial.config.chunk_overlap} char overlap
+            {trial.config.candidate_pool_size != null && ` · Candidate pool ${trial.config.candidate_pool_size}`}</p>
           {trial.error && <p className="feedback">{trial.error}</p>}
           {trial.result?.results.map((result) => <QueryDetails key={`${run.id}-${trial.number}-${result.question_id}`}
             result={result} names={filenameById} run={run} trial={trial} />)}
