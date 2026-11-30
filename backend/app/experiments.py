@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.database import get_engine
 from app.evaluation import EmptyBenchmarkError, RetrievalBenchmark, UnknownEvaluationInputError, evaluate_questions, load_benchmark
 from app.models import DatasetVersionRow, ExperimentRow, TrialRow
-from app.retrieval import BASELINE_CONFIG, PipelineConfig
+from app.retrieval import BASELINE_CONFIG, COMPARISON_CANDIDATE_POOL_SIZE, PipelineConfig
 
 logger = logging.getLogger(__name__)
 
@@ -85,9 +85,14 @@ class ExperimentSummary(BaseModel):
     error: str | None
 
 
+class DecisionExplanation(BaseModel):
+    factor: Literal["accuracy", "latency", "cost", "limits", "tie", "baseline_selected", "baseline_unavailable"]
+
+
 class ExperimentDetail(ExperimentSummary):
     trials: list[TrialSummary]
     recommendation: Recommendation | None
+    decision: DecisionExplanation | None
 
 
 class UnknownExperimentError(Exception):
@@ -140,10 +145,14 @@ def get_experiment(experiment_id: UUID) -> ExperimentDetail:
         row = session.get(ExperimentRow, experiment_id)
         if row is None:
             raise UnknownExperimentError("Experiment not found.")
-        trials = session.scalars(select(TrialRow).where(TrialRow.experiment_id == experiment_id).order_by(TrialRow.number))
+        trials = [trial_summary(trial) for trial in session.scalars(
+            select(TrialRow).where(TrialRow.experiment_id == experiment_id).order_by(TrialRow.number)
+        )]
+        recommendation = Recommendation.model_validate(row.recommendation) if row.recommendation else None
+        baseline = next((trial.metrics for trial in trials if trial.number == 0), None)
         return ExperimentDetail(
-            **summary(row).model_dump(), trials=[trial_summary(trial) for trial in trials],
-            recommendation=Recommendation.model_validate(row.recommendation) if row.recommendation else None,
+            **summary(row).model_dump(), trials=trials, recommendation=recommendation,
+            decision=explain_decision(baseline, recommendation) if recommendation else None,
         )
 
 
@@ -173,7 +182,20 @@ def sample_config(trial: optuna.Trial) -> PipelineConfig:
         chunk_overlap=trial.suggest_categorical("chunk_overlap", [0, 25, 50, 75]),
         embedding_model=trial.suggest_categorical("embedding_model", ["BAAI/bge-small-en-v1.5", "sentence-transformers/all-MiniLM-L6-v2"]),
         retrieval=trial.suggest_categorical("retrieval", ["dense", "bm25", "hybrid"]),
-        reranker=trial.suggest_categorical("reranker", ["none", "term_coverage"]),
+        reranker=trial.suggest_categorical("reranker", ["none", "term_coverage", "cross_encoder"]),
+        candidate_pool_size=trial.suggest_categorical("candidate_pool_size", [None, COMPARISON_CANDIDATE_POOL_SIZE]),
+    )
+
+
+def objective_penalties(metrics: BenchmarkMetrics, options: ExperimentOptions) -> tuple[float, float]:
+    latency_weight, cost_weight = {
+        "balanced": (0.08, 0.04), "accuracy": (0.0, 0.0),
+        "latency": (0.7, 0.04), "cost": (0.08, 0.7),
+    }[options.priority]
+    cost = metrics.estimated_cost_usd
+    return (
+        latency_weight * log1p(metrics.p95_latency_ms / 100.0),
+        cost_weight * log1p(cost / 0.001) if cost is not None else 0.0,
     )
 
 
@@ -183,14 +205,33 @@ def utility(metrics: BenchmarkMetrics, options: ExperimentOptions) -> tuple[bool
     allowed = (options.max_latency_ms is None or latency <= options.max_latency_ms) and (
         options.max_cost_usd is None or (cost is not None and cost <= options.max_cost_usd)
     )
-    latency_weight, cost_weight = {
-        "balanced": (0.08, 0.04), "accuracy": (0.0, 0.0),
-        "latency": (0.7, 0.04), "cost": (0.08, 0.7),
-    }[options.priority]
-    score = metrics.mean_ndcg_at_k - latency_weight * log1p(latency / 100.0)
-    if cost is not None:
-        score -= cost_weight * log1p(cost / 0.001)
-    return allowed, score
+    latency_penalty, cost_penalty = objective_penalties(metrics, options)
+    return allowed, metrics.mean_ndcg_at_k - latency_penalty - cost_penalty
+
+
+def explain_decision(baseline: BenchmarkMetrics | None, recommendation: Recommendation) -> DecisionExplanation:
+    if recommendation.trial_number == 0:
+        return DecisionExplanation(factor="baseline_selected")
+    if baseline is None:
+        return DecisionExplanation(factor="baseline_unavailable")
+    allowed, baseline_score = utility(baseline, recommendation.options)
+    if not allowed:
+        return DecisionExplanation(factor="limits")
+
+    winner = recommendation.metrics
+    _, winner_score = utility(winner, recommendation.options)
+    if abs(winner_score - baseline_score) <= 1e-9:
+        return DecisionExplanation(factor="tie")
+
+    baseline_latency, baseline_cost = objective_penalties(baseline, recommendation.options)
+    winner_latency, winner_cost = objective_penalties(winner, recommendation.options)
+    gains: list[tuple[Literal["accuracy", "latency", "cost"], float]] = [
+        ("accuracy", winner.mean_ndcg_at_k - baseline.mean_ndcg_at_k),
+        ("latency", baseline_latency - winner_latency),
+        ("cost", baseline_cost - winner_cost),
+    ]
+    factor, _ = max(gains, key=lambda item: item[1])
+    return DecisionExplanation(factor=factor)
 
 
 def execute_experiment(experiment_id: UUID) -> None:
@@ -240,9 +281,11 @@ def run_locked_experiment(experiment_id: UUID) -> None:
             PipelineConfig(retrieval="bm25", chunking="paragraph"),
             PipelineConfig(retrieval="hybrid", reranker="term_coverage"),
             PipelineConfig(embedding_model="sentence-transformers/all-MiniLM-L6-v2"),
+            PipelineConfig(retrieval="hybrid", candidate_pool_size=COMPARISON_CANDIDATE_POOL_SIZE),
+            PipelineConfig(retrieval="hybrid", reranker="cross_encoder", candidate_pool_size=COMPARISON_CANDIDATE_POOL_SIZE),
         ]
         for config in initial_configs:
-            study.enqueue_trial(config.model_dump(), skip_if_exists=True)
+            study.enqueue_trial(config.model_dump(exclude={"cross_encoder_model"}), skip_if_exists=True)
 
         def objective(trial: optuna.Trial) -> float:
             nonlocal best, best_score

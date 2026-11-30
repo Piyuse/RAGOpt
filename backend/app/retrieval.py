@@ -9,6 +9,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastembed import TextEmbedding
+from fastembed.rerank.cross_encoder import TextCrossEncoder
 from pydantic import BaseModel, Field, model_validator
 from qdrant_client import QdrantClient, models
 from rank_bm25 import BM25Plus
@@ -16,6 +17,8 @@ from rank_bm25 import BM25Plus
 from app.documents import TextDocument
 
 EmbeddingModel = Literal["BAAI/bge-small-en-v1.5", "sentence-transformers/all-MiniLM-L6-v2"]
+CrossEncoderModel = Literal["Xenova/ms-marco-MiniLM-L-6-v2"]
+COMPARISON_CANDIDATE_POOL_SIZE = 60
 
 
 class PipelineConfig(BaseModel):
@@ -24,7 +27,9 @@ class PipelineConfig(BaseModel):
     chunk_overlap: int = Field(default=75, ge=0)
     embedding_model: EmbeddingModel = "BAAI/bge-small-en-v1.5"
     retrieval: Literal["dense", "bm25", "hybrid"] = "dense"
-    reranker: Literal["none", "term_coverage"] = "none"
+    reranker: Literal["none", "term_coverage", "cross_encoder"] = "none"
+    cross_encoder_model: CrossEncoderModel = "Xenova/ms-marco-MiniLM-L-6-v2"
+    candidate_pool_size: int | None = Field(default=None, ge=1, le=200)
 
     @model_validator(mode="after")
     def validate_overlap(self) -> "PipelineConfig":
@@ -88,6 +93,11 @@ def get_embedding_model(model_name: EmbeddingModel = "BAAI/bge-small-en-v1.5") -
     return TextEmbedding(model_name=model_name)
 
 
+@lru_cache(maxsize=1)
+def get_cross_encoder(model_name: CrossEncoderModel) -> TextCrossEncoder:
+    return TextCrossEncoder(model_name=model_name, providers=["CPUExecutionProvider"])
+
+
 def tokens(text: str) -> list[str]:
     return TOKEN_PATTERN.findall(text.casefold())
 
@@ -136,13 +146,17 @@ def run_retrieval(
     config: PipelineConfig = BASELINE_CONFIG,
 ) -> RetrievalRun:
     model = get_embedding_model(config.embedding_model) if documents and questions and config.retrieval != "bm25" else None
+    cross_encoder = (
+        get_cross_encoder(config.cross_encoder_model)
+        if documents and questions and config.reranker == "cross_encoder" else None
+    )
     started = perf_counter()
     passages = [passage for document in documents for passage in split_into_passages(document, config)]
     if not passages or not questions:
         return RetrievalRun(passages, [[] for _ in questions], [0.0] * len(questions), 0.0)
 
     uses_lexical = config.retrieval in ("bm25", "hybrid")
-    term_lists = [tokens(passage.text) for passage in passages] if uses_lexical or config.reranker != "none" else []
+    term_lists = [tokens(passage.text) for passage in passages] if uses_lexical or config.reranker == "term_coverage" else []
     lexical_index = BM25Plus(term_lists) if uses_lexical and any(term_lists) else None
     term_sets = [set(terms) for terms in term_lists]
     remote_url = os.getenv("RAGOPT_QDRANT_URL")
@@ -157,7 +171,11 @@ def run_retrieval(
                 collection_created = True
 
         indexing_ms = (perf_counter() - started) * 1000
-        depth = min(len(passages), top_k * 3 if config.reranker != "none" else top_k)
+        pool_size = config.candidate_pool_size
+        if cross_encoder is not None and pool_size is None:
+            pool_size = COMPARISON_CANDIDATE_POOL_SIZE
+        legacy_depth = top_k * 3 if config.reranker == "term_coverage" else top_k
+        depth = min(len(passages), pool_size if pool_size is not None else legacy_depth)
         ranked_lists: list[list[SearchHit]] = []
         latencies: list[float] = []
 
@@ -177,8 +195,18 @@ def run_retrieval(
                     key=lambda item: (-item[1], item[0]),
                 )[:depth]
             candidates = rank_candidates(dense, lexical, config.retrieval)
+            if pool_size is not None:
+                candidates = candidates[:pool_size]
             if config.reranker == "term_coverage":
                 candidates.sort(key=lambda item: -len(query_terms & term_sets[item[0]]))
+            elif cross_encoder is not None and candidates:
+                scores = cross_encoder.rerank(
+                    question, (passages[index].text for index, _ in candidates)
+                )
+                candidates = sorted(
+                    ((index, float(score)) for (index, _), score in zip(candidates, scores, strict=True)),
+                    key=lambda item: -item[1],
+                )
             ranked_lists.append([
                 SearchHit(**passages[index].model_dump(), score=score)
                 for index, score in candidates[:top_k]
