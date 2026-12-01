@@ -1,0 +1,65 @@
+.front-frame { width: min(100% - 3rem, 1200px); margin-inline: auto; }
+.front-header { border-bottom: 1px solid var(--border); }
+.front-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 77px; }
+.front-header nav, .front-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 1.35rem; }
+.front-text-link { color: var(--muted); text-decoration: underline; text-underline-offset: .24em; }
+.front-text-link:hover { color: var(--foreground); }
+.front-hero, .front-account {
+  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+  align-items: center; gap: clamp(2rem, 7vw, 6rem);
+  padding-block: clamp(3rem, 8vw, 7.5rem);
+}
+.front-eyebrow { color: var(--muted); font-size: .8rem; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }
+.front-hero h1, .front-account h1 {
+  max-width: 11ch; margin: .65rem 0 1.25rem;
+  font-size: clamp(3rem, 6.65vw, 6rem); line-height: .98; letter-spacing: -.065em; font-weight: 750;
+}
+.front-intro, .front-account-intro > p:last-child { max-width: 48ch; color: var(--muted); font-size: clamp(1rem, 1.5vw, 1.18rem); line-height: 1.65; }
+.front-actions { margin-top: 1.85rem; }
+.front-actions .button-link { padding: .65rem 1.05rem; }
+.front-preview, .front-auth-card { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
+.front-preview { overflow: hidden; }
+.front-preview figcaption, .front-preview-summary {
+  display: flex; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem;
+  padding: .9rem 1.2rem; color: var(--muted); font-size: .82rem;
+}
+.front-preview figcaption { border-bottom: 1px solid var(--border); }
+.front-preview figcaption span:first-child { color: var(--foreground); font-weight: 650; }
+.front-preview-body { padding: 1.25rem; }
+.front-preview-body h2 { margin: .25rem 0 .85rem; font-size: 1.55rem; font-weight: 730; letter-spacing: -.035em; }
+.front-preview table { width: 100%; }
+.front-preview th, .front-preview td { padding: .7rem .45rem; }
+.front-preview th { text-align: left; }
+.front-preview thead { color: var(--muted); }
+.front-preview tbody th { font-weight: 600; }
+.front-preview-winner { background: var(--surface-hover); }
+.front-preview-caption { display: block; color: var(--muted); font-size: .76rem; }
+.front-preview-summary { padding: .85rem 0 0; }
+.front-preview-summary strong { color: var(--foreground); }
+.front-workflow { border-top: 1px solid var(--border); padding-block: 1.5rem 3.25rem; }
+.front-workflow h2, .front-auth-card h2 { font-size: 1.4rem; font-weight: 750; letter-spacing: -.025em; }
+.front-workflow ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem; margin-top: 1.1rem; }
+.front-workflow h3 { font-weight: 700; }
+.front-workflow li p { max-width: 34ch; margin-top: .35rem; color: var(--muted); line-height: 1.55; }
+.front-account { max-width: 1000px; }
+.front-account h1 { font-size: clamp(3rem, 6vw, 5rem); }
+.front-auth-card { padding: clamp(1.15rem, 3vw, 2rem); }
+.front-auth-card form { display: grid; gap: 1rem; margin-block: 1.25rem; }
+.front-auth-card form button { width: 100%; justify-content: center; }
+.front-form-note { color: var(--muted); font-size: .88rem; }
+.front-form-error { padding: .65rem; border-left: 2px solid var(--foreground); background: var(--surface); }
+.workspace-account { margin-left: auto; display: flex; align-items: center; gap: .75rem; }
+.workspace-account .docs-link { margin-left: 0; }
+@media (max-width: 820px) {
+  .front-hero, .front-account { grid-template-columns: minmax(0, 1fr); }
+  .front-hero h1, .front-account h1 { max-width: 13ch; }
+  .front-preview, .front-auth-card { width: min(100%, 540px); }
+}
+@media (max-width: 560px) {
+  .front-frame { width: calc(100% - 2rem); }
+  .front-header nav { gap: .7rem; }
+  .front-how-link { display: none; }
+  .front-preview-body { padding: .8rem; }
+  .front-workflow ul { grid-template-columns: minmax(0, 1fr); }
+  .workspace-account { flex-wrap: wrap; }
+}

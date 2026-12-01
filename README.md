@@ -78,7 +78,16 @@ npm ci
 npm run dev
 ```
 
-Open the local URL Vite prints. **Datasets** handles file uploads, evidence labels, and version publication. **Experiments** submits jobs, shows trial results, and exports the recommendation. **Search** inspects the baseline on any uploaded document.
+Open the local URL Vite prints and choose **Create account**. Sign-up and sign-in open your workspace at `/app`. **Datasets** handles file uploads, evidence labels, and version publication. **Experiments** submits jobs, shows trial results, and exports the recommendation. **Search** inspects the baseline on your uploaded documents.
+
+After an upgrade, documents, datasets, and runs created before accounts are preserved in PostgreSQL. To make them visible in a specific account, create the account first. Then run this once as the local database operator from CMD, replacing the example email with the account that should own the old workspace.
+
+```cmd
+cd /d D:\projects\RAGOpt\backend
+uv run --env-file .env python -B -m app.claim_workspace you@example.com
+```
+
+Refresh the workspace after assigning it. For HTTPS deployments, set `RAGOPT_SECURE_COOKIES=1` in the backend environment and keep the frontend and API on the same origin.
 
 ### Optional Qdrant server
 
