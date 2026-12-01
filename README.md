@@ -139,6 +139,14 @@ On the same dataset version, Optuna varies fixed-window or paragraph-aware chunk
 
 For a controlled reranker comparison, run at least six trials. Trial 4 runs hybrid search with a pool of up to 60 candidates, and Trial 5 uses the same settings plus the `Xenova/ms-marco-MiniLM-L-6-v2` cross-encoder. Compare the same questions and inspect their ranks, mean nDCG, and p95 query latency. The cross-encoder downloads on first use and runs on the worker's CPU. Its per-query inference is included in p95 latency.
 
+## Try the recommended pipeline on new questions
+
+Open a completed run and expand **Test recommendation**. Ask a new question to retrieve the ranked passages from the run's published documents. Keep **Generate an answer** selected to get a sourced answer when the answer provider is configured. The passages remain available if generation is unavailable.
+
+The signed-in endpoint is `POST /api/experiments/{experiment_id}/ask`. Send a JSON body such as `{"question":"When does the library close on Friday?","generate_answer":false}` for retrieval only. The server loads the saved recommendation and rebuilds its index on each request.
+
+For questions that require facts from several sections, enable **Split compound questions before searching** or send `"decompose":true` in the API request. The configured answer provider turns the question into focused searches. RAGOpt builds the index once, runs those searches alongside the original question, and interleaves distinct passages for the final answer. The combined passage limit is at least the number of searches. The playground shows the searches used.
+
 ## Optional answers and Ragas
 
 Set `OPENAI_API_KEY` in `backend/.env` and restart the Windows API with `uv run --extra answers --env-file .env uvicorn app.main:app --reload`. The trial detail view can generate an answer with numbered citations and score it against the frozen reference. Select **Use Ragas judge** for factual correctness scoring. Generation sends the question and retrieved text to the configured OpenAI model, and the judge compares the answer with its reference. A configured input/output price per million tokens enables a generation-cost estimate. Judge calls are outside that estimate.

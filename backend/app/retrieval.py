@@ -21,6 +21,10 @@ CrossEncoderModel = Literal["Xenova/ms-marco-MiniLM-L-6-v2"]
 COMPARISON_CANDIDATE_POOL_SIZE = 60
 
 
+def benchmark_search_depth(top_k: int) -> int:
+    return max(20, top_k * 3)
+
+
 class PipelineConfig(BaseModel):
     chunking: Literal["fixed", "paragraph"] = "fixed"
     chunk_size: int = Field(default=500, ge=100, le=2000)

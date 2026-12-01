@@ -3,6 +3,7 @@ import { api, errorMessage } from "./api";
 import { embeddingLabel, money, percent, rerankerLabel, retrievalLabels } from "./experimentComparison";
 import ExperimentInsights from "./ExperimentInsights";
 import QuestionComparison from "./QuestionComparison";
+import RecommendationPlayground from "./RecommendationPlayground";
 import QueryDetails from "./QueryDetails";
 import type { Experiment, ExperimentOptions, ExperimentSummary, TrialDetail, Workspace } from "./types";
 
@@ -151,6 +152,7 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
               <span>{run.trials.length} / {run.options.trial_budget} trials</span></div>
             {run.error && <p role="status" className="feedback">{run.error}</p>}
             <ExperimentInsights run={run} />
+            {run.recommendation && <RecommendationPlayground key={run.id} experimentId={run.id} />}
             {run.trials.length > 0 && <div className="table-scroll"><table>
               <thead><tr><th>Trial</th><th>Pipeline</th><th>nDCG</th><th>Recall</th><th>MRR</th><th>p95</th><th>Cost</th></tr></thead>
               <tbody>{run.trials.map((item) => <tr key={item.number}>

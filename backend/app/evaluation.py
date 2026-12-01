@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.database import get_engine
 from app.documents import TextDocument
 from app.models import DatasetVersionDocumentRow, DatasetVersionRow, DocumentRow, VersionEvidence, VersionQuestion
-from app.retrieval import BASELINE_CONFIG, Passage, PipelineConfig, SearchHit, run_retrieval
+from app.retrieval import BASELINE_CONFIG, Passage, PipelineConfig, SearchHit, benchmark_search_depth, run_retrieval
 
 
 class UnknownEvaluationInputError(Exception):
@@ -135,7 +135,7 @@ def evaluate_questions(
     if not questions:
         raise EmptyBenchmarkError("This version has no evaluation questions.")
 
-    retrieval = run_retrieval(documents, [question["question"] for question in questions], max(20, top_k * 3), config)
+    retrieval = run_retrieval(documents, [question["question"] for question in questions], benchmark_search_depth(top_k), config)
     document_text = {document.id: document.text for document in documents}
     results = [
         score_retrieval(version_id, question, top_k, hits, retrieval.passages, latency, document_text)

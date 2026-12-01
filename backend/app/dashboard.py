@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.answers import (
-    AnswerProviderUnavailable, AnswerRequest, AnswerScore, GenerateRequest, GenerationScore,
+    AnswerProviderUnavailable, AnswerRequest, AnswerResponseError, AnswerScore, GenerateRequest, GenerationScore,
     MissingReferenceAnswerError, TrialAnswerRequest, evaluate_answer, generate_answer, generate_trial_answer,
 )
 from app.auth import CurrentUser
@@ -23,6 +23,7 @@ from app.experiments import (
 )
 from app.models import DatasetDocumentRow, DatasetRow, DatasetVersionRow, DocumentRow
 from app.ownership import require_experiment, require_version
+from app.playground import RecommendationQuestion, RecommendationResponse, ask_recommendation
 from app.retrieval import PipelineConfig
 from app.worker import run_experiment
 
@@ -109,6 +110,8 @@ def post_generate_answer(request: GenerateRequest, user: CurrentUser) -> Generat
     require_version(request.dataset_version_id, user.id)
     try:
         return generate_answer(request)
+    except AnswerResponseError as error:
+        raise HTTPException(502, str(error)) from error
     except (UnknownEvaluationInputError, AnswerProviderUnavailable, SQLAlchemyError, DatabaseConfigurationError):
         raise
     except Exception as error:
@@ -156,11 +159,24 @@ def post_trial_answer(experiment_id: UUID, number: int, request: TrialAnswerRequ
         return generate_trial_answer(saved_trial.result, request)
     except MissingReferenceAnswerError as error:
         raise HTTPException(422, str(error)) from error
+    except AnswerResponseError as error:
+        raise HTTPException(502, str(error)) from error
     except (UnknownEvaluationInputError, AnswerProviderUnavailable, SQLAlchemyError, DatabaseConfigurationError):
         raise
     except Exception as error:
         logger.exception("Trial answer generation or grading failed.")
         raise HTTPException(502, "Answer generation or grading failed. Check the API log.") from error
+
+
+@router.post("/experiments/{experiment_id}/ask")
+def post_recommendation_question(
+    experiment_id: UUID, request: RecommendationQuestion, user: CurrentUser,
+) -> RecommendationResponse:
+    require_experiment(experiment_id, user.id)
+    recommendation = get_experiment(experiment_id).recommendation
+    if recommendation is None:
+        raise HTTPException(409, "This experiment has no recommendation yet.")
+    return ask_recommendation(recommendation, request)
 
 
 @router.get("/experiments/{experiment_id}/export")

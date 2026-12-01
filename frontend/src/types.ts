@@ -30,6 +30,12 @@ export type Experiment = ExperimentSummary & {
   } | null;
 };
 export type Hit = { document_id: string; filename: string; text: string; start: number; end: number; score: number };
+export type RecommendationResponse = {
+  question: string; top_k: number; passage_limit: number; search_queries: string[];
+  decomposition_error: string | null; indexing_ms: number; retrieval_ms: number; passages: Hit[];
+  answer: { answer: string; citation_numbers: number[]; model: string; generation_latency_ms: number } | null;
+  answer_error: string | null;
+};
 export type QueryResult = {
   question_id: string; question: string; recall_at_k: number; ndcg_at_k: number;
   reciprocal_rank: number; first_relevant_rank: number | null; latency_ms: number;
