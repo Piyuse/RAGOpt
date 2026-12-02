@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { api } from "./api";
 
 export type UploadedDocument = {
   id: string;
@@ -10,6 +11,22 @@ type DocumentUploadProps = {
 };
 
 async function uploadDocument(file: File): Promise<UploadedDocument> {
+  if (import.meta.env.VITE_RAGOPT_HOSTED === "1" && file.name.toLowerCase().endsWith(".pdf")) {
+    if (file.size > 10 * 1024 * 1024) throw new Error("File exceeds 10 MiB.");
+    const account = await api<{ id: string }>("/api/auth/me");
+    const id = crypto.randomUUID();
+    const path = `uploads/${account.id}/${id}.pdf`;
+    const { upload } = await import("@vercel/blob/client");
+    let uploaded = false;
+    try {
+      await upload(path, file, { access: "private", handleUploadUrl: "/api/blob", contentType: "application/pdf" });
+      uploaded = true;
+      return await api<UploadedDocument>("/api/hosted/uploads/pdf", { id, filename: file.name });
+    } finally {
+      if (uploaded) void fetch(`/api/blob?path=${encodeURIComponent(path)}`, { method: "DELETE", keepalive: true }).catch(() => {});
+    }
+  }
+
   const body = new FormData();
   body.append("file", file);
 

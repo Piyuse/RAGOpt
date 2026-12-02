@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_engine
+from app.hosting import reserve_usage
 from app.models import SessionRow, UserRow
 
 router = APIRouter(prefix="/api/auth")
@@ -43,8 +44,10 @@ def check_origin(request: Request) -> None:
     # The Vite proxy keeps browser API requests on the same origin.
     origin = request.headers.get("origin")
     host = request.headers.get("host", "").lower()
+    public_origin = os.getenv("RAGOPT_PUBLIC_ORIGIN", "").rstrip("/").lower()
+    allowed = {public_origin} if public_origin else {f"http://{host}", f"https://{host}"}
     if request.headers.get("sec-fetch-site") in {"same-site", "cross-site"} or (
-        origin and origin.lower() not in {f"http://{host}", f"https://{host}"}
+        origin and origin.lower() not in allowed
     ):
         raise HTTPException(403, "Use this application to make the request.")
 
@@ -92,6 +95,7 @@ CurrentUser = Annotated[CurrentAccount, Depends(require_user)]
 @router.post("/signup", status_code=201)
 def signup(data: Signup, request: Request, response: Response) -> CurrentAccount:
     check_origin(request)
+    reserve_usage("signup")
     email = data.email.lower()
     salt = token_bytes(16)
     digest = password_digest(data.password, salt)

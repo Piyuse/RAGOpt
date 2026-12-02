@@ -1,4 +1,7 @@
-from typing import Annotated, Literal
+import os
+import re
+from http.client import HTTPSConnection
+from typing import Annotated, BinaryIO, Literal
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
@@ -19,6 +22,7 @@ from app.datasets import (
     create_dataset,
     create_dataset_version,
 )
+from app.demo import create_sample_dataset
 from app.documents import (
     PdfExtractionError,
     extract_pdf_text,
@@ -31,13 +35,16 @@ from app.evaluation import (
     UnknownEvaluationInputError,
     evaluate_retrieval,
 )
-from app.experiments import UnknownExperimentError
+from app.experiments import ExperimentOptions, UnknownExperimentError
+from app.hosted_experiments import router as hosted_experiments_router, validate_hosted_experiment
+from app.hosting import HOSTED_TEXT_LIMIT, hosted, reserve_usage
 from app.ownership import require_dataset, require_version
 from app.retrieval import SearchHit, retrieve_passages
 
 app = FastAPI(title="RAGOpt")
 app.include_router(auth_router)
 app.include_router(router)
+app.include_router(hosted_experiments_router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -108,7 +115,12 @@ class DocumentUploadResponse(BaseModel):
 
 @app.post("/api/documents", status_code=201)
 def upload_document(file: UploadFile, user: CurrentUser) -> DocumentUploadResponse:
+    reserve_usage("uploads", user.id)
     filename = file.filename or ""
+    return save_document_upload(filename, file.file, user.id)
+
+
+def save_document_upload(filename: str, source: BinaryIO, user_id: UUID, document_id: UUID | None = None) -> DocumentUploadResponse:
     _, dot, suffix = filename.lower().rpartition(".")
     extension = dot + suffix if dot else ""
     limit_mib = UPLOAD_LIMITS_MIB.get(extension)
@@ -119,7 +131,7 @@ def upload_document(file: UploadFile, user: CurrentUser) -> DocumentUploadRespon
         )
 
     max_bytes = limit_mib * BYTES_PER_MIB
-    contents = file.file.read(max_bytes + 1)
+    contents = source.read(max_bytes + 1)
     if len(contents) > max_bytes:
         raise HTTPException(status_code=413, detail=f"File exceeds {limit_mib} MiB.")
 
@@ -137,13 +149,65 @@ def upload_document(file: UploadFile, user: CurrentUser) -> DocumentUploadRespon
 
     if not text.strip():
         raise HTTPException(status_code=400, detail="The file is empty.")
+    if hosted() and len(text) > HOSTED_TEXT_LIMIT:
+        raise HTTPException(413, f"Hosted documents support up to {HOSTED_TEXT_LIMIT:,} extracted characters.")
 
     try:
-        document = store_text_document(filename, text, user.id)
+        document = store_text_document(filename, text, user_id, document_id=document_id)
     except (KeyError, SQLAlchemyError) as error:
         raise HTTPException(status_code=503, detail="Database unavailable.") from error
 
     return DocumentUploadResponse(id=document.id, filename=document.filename)
+
+
+class HostedPdf(BaseModel):
+    id: UUID
+    filename: str = Field(min_length=5, max_length=255)
+
+
+@app.post("/api/hosted/uploads/reserve")
+def reserve_hosted_upload(user: CurrentUser) -> dict[str, UUID]:
+    if not hosted():
+        raise HTTPException(404, "Route not found.")
+    reserve_usage("uploads", user.id)
+    return {"owner_id": user.id}
+
+
+@app.post("/api/hosted/uploads/pdf", status_code=201)
+def import_hosted_pdf(request: HostedPdf, user: CurrentUser) -> DocumentUploadResponse:
+    if not hosted():
+        raise HTTPException(404, "Route not found.")
+    if not request.filename.lower().endswith(".pdf"):
+        raise HTTPException(415, "Upload a PDF file.")
+    existing = get_text_document(request.id, user.id)
+    if existing is not None:
+        return DocumentUploadResponse(id=existing.id, filename=existing.filename)
+    hostname = os.getenv("RAGOPT_BLOB_HOST", "")
+    token = os.getenv("BLOB_READ_WRITE_TOKEN")
+    if not token or not re.fullmatch(r"[A-Za-z0-9-]+\.private\.blob\.vercel-storage\.com", hostname):
+        raise HTTPException(503, "Private PDF storage is unavailable.")
+    blob = HTTPSConnection(hostname, timeout=20)
+    try:
+        blob.request("GET", f"/uploads/{user.id}/{request.id}.pdf", headers={"Authorization": f"Bearer {token}"})
+        response = blob.getresponse()
+        if response.status == 404:
+            raise HTTPException(404, "The PDF upload was not found.")
+        if response.status != 200:
+            raise HTTPException(502, "Could not read the uploaded PDF.")
+        return save_document_upload(request.filename, response, user.id, request.id)
+    except OSError as error:
+        raise HTTPException(502, "Could not read the uploaded PDF.") from error
+    finally:
+        blob.close()
+
+
+@app.post("/api/hosted/sample", status_code=201)
+def post_sample_dataset(user: CurrentUser) -> dict[str, UUID]:
+    if not hosted():
+        raise HTTPException(404, "Route not found.")
+    reserve_usage("sample", user.id)
+    dataset_id, version_id = create_sample_dataset(user.id)
+    return {"dataset_id": dataset_id, "version_id": version_id}
 
 
 class SearchRequest(BaseModel):
@@ -154,6 +218,7 @@ class SearchRequest(BaseModel):
 
 @app.post("/api/search")
 def search_document(request: SearchRequest, user: CurrentUser) -> list[SearchHit]:
+    reserve_usage("retrieval", user.id)
     question = request.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Enter a question.")
@@ -307,6 +372,9 @@ def post_retrieval_evaluation(
     request: RetrievalEvaluationRequest, user: CurrentUser,
 ) -> RetrievalEvaluation:
     require_version(request.dataset_version_id, user.id)
+    if hosted():
+        validate_hosted_experiment(ExperimentOptions(dataset_version_id=request.dataset_version_id, trial_budget=1))
+        reserve_usage("retrieval", user.id)
     try:
         return evaluate_retrieval(
             request.dataset_version_id, request.question_id, request.top_k

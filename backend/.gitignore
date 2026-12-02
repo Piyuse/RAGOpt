@@ -1,5 +1,0 @@
-.env
-.venv/
-.venv-wsl/
-__pycache__/
-*.py[cod]

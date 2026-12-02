@@ -1,0 +1,22 @@
+# Local environment files and deployment state
+.env
+.env.*
+!.env.example
+!.env.*.example
+.vercel/
+.demo-runtime/
+
+# Generated Python files and local environments
+__pycache__/
+*.py[cod]
+.venv/
+.venv-wsl/
+
+# Local editor and OS files
+.DS_Store
+Thumbs.db
+
+# Local PostgreSQL query exports
+/trial_budget
+/-'trial_budget' AS trial_budget,
+/select -'trial_budget' AS trial_budget, LICENSE README.m README.md backend frontend trial_budget from experiments

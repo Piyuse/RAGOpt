@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_engine
 from app.evaluation import EmptyBenchmarkError, RetrievalBenchmark, UnknownEvaluationInputError, evaluate_questions, load_benchmark
-from app.models import DatasetRow, DatasetVersionRow, ExperimentRow, TrialRow
+from app.models import DatasetRow, DatasetVersionRow, ExperimentRow, TrialRow, VersionQuestion
 from app.retrieval import BASELINE_CONFIG, COMPARISON_CANDIDATE_POOL_SIZE, PipelineConfig
 
 logger = logging.getLogger(__name__)
@@ -171,12 +171,38 @@ def get_trial(experiment_id: UUID, number: int) -> TrialDetail:
         )
 
 
-def record_enqueue_failure(experiment_id: UUID) -> None:
+def record_enqueue_failure(
+    experiment_id: UUID, message: str = "The job queue is unavailable. Start Redis and submit a new experiment.",
+) -> None:
     with Session(get_engine()) as session, session.begin():
         row = session.get(ExperimentRow, experiment_id, with_for_update=True)
         if row is not None and row.status == "queued":
             row.status = "failed"
-            row.error = "The job queue is unavailable. Start Redis and submit a new experiment."
+            row.error = message
+
+
+def initial_trial_configs() -> list[PipelineConfig]:
+    return [
+        BASELINE_CONFIG,
+        PipelineConfig(retrieval="bm25", chunking="paragraph"),
+        PipelineConfig(retrieval="hybrid", reranker="term_coverage"),
+        PipelineConfig(embedding_model="sentence-transformers/all-MiniLM-L6-v2"),
+        PipelineConfig(retrieval="hybrid", candidate_pool_size=COMPARISON_CANDIDATE_POOL_SIZE),
+        PipelineConfig(retrieval="hybrid", reranker="cross_encoder", candidate_pool_size=COMPARISON_CANDIDATE_POOL_SIZE),
+    ]
+
+
+def split_benchmark_questions(
+    questions: list[VersionQuestion], options: ExperimentOptions,
+) -> tuple[list[VersionQuestion], list[VersionQuestion]]:
+    if not options.holdout_fraction:
+        return questions, []
+    size = min(len(questions) - 1, max(1, round(len(questions) * options.holdout_fraction)))
+    indices = set(Random(options.seed).sample(range(len(questions)), size))
+    return (
+        [question for index, question in enumerate(questions) if index not in indices],
+        [question for index, question in enumerate(questions) if index in indices],
+    )
 
 
 def sample_config(trial: optuna.Trial) -> PipelineConfig:
@@ -273,22 +299,9 @@ def run_locked_experiment(experiment_id: UUID) -> None:
         dependency_versions = {
             package: package_version(package) for package in ("qdrant-client", "fastembed", "rank-bm25", "optuna")
         }
-        holdout = []
-        if options.holdout_fraction:
-            size = min(len(questions) - 1, max(1, round(len(questions) * options.holdout_fraction)))
-            indices = set(Random(options.seed).sample(range(len(questions)), size))
-            holdout = [question for index, question in enumerate(questions) if index in indices]
-            questions = [question for index, question in enumerate(questions) if index not in indices]
+        questions, holdout = split_benchmark_questions(questions, options)
         study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=options.seed, n_startup_trials=3))
-        initial_configs = [
-            BASELINE_CONFIG,
-            PipelineConfig(retrieval="bm25", chunking="paragraph"),
-            PipelineConfig(retrieval="hybrid", reranker="term_coverage"),
-            PipelineConfig(embedding_model="sentence-transformers/all-MiniLM-L6-v2"),
-            PipelineConfig(retrieval="hybrid", candidate_pool_size=COMPARISON_CANDIDATE_POOL_SIZE),
-            PipelineConfig(retrieval="hybrid", reranker="cross_encoder", candidate_pool_size=COMPARISON_CANDIDATE_POOL_SIZE),
-        ]
-        for config in initial_configs:
+        for config in initial_trial_configs():
             study.enqueue_trial(config.model_dump(exclude={"cross_encoder_model"}), skip_if_exists=True)
 
         def objective(trial: optuna.Trial) -> float:

@@ -2,6 +2,8 @@
 
 RAGOpt benchmarks retrieval pipelines against a fixed document corpus and labeled questions. It runs Optuna trials in the background, compares them with a baseline, and exports the recommended configuration as JSON.
 
+See the [Vercel deployment guide](deploy/vercel/README.md) for a public deployment with on-demand experiments.
+
 ## Run locally from Windows CMD
 
 Use Windows CMD for FastAPI and Vite, and Ubuntu under WSL2 for the database, broker, and Celery worker. The setup uses no containers. Install uv and Node.js LTS on Windows before starting.

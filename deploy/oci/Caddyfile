@@ -1,0 +1,14 @@
+ragopt.example.com {
+	encode zstd gzip
+
+	@backend path /api/* /docs /docs/* /openapi.json
+	handle @backend {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	handle {
+		root * /srv/ragopt/frontend/dist
+		try_files {path} /index.html
+		file_server
+	}
+}

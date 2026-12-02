@@ -21,6 +21,8 @@ from app.experiments import (
     ExperimentDetail, ExperimentOptions, ExperimentSummary, TrialDetail, UnknownExperimentError,
     create_experiment, get_experiment, get_trial, list_experiments, record_enqueue_failure,
 )
+from app.hosted_experiments import dispatch_hosted_experiment, validate_hosted_experiment
+from app.hosting import hosted, reserve_usage
 from app.models import DatasetDocumentRow, DatasetRow, DatasetVersionRow, DocumentRow
 from app.ownership import require_experiment, require_version
 from app.playground import RecommendationQuestion, RecommendationResponse, ask_recommendation
@@ -90,12 +92,17 @@ class RetrievalBenchmarkRequest(BaseModel):
 @router.post("/evaluations/retrieval/batch")
 def post_retrieval_benchmark(request: RetrievalBenchmarkRequest, user: CurrentUser) -> RetrievalBenchmark:
     require_version(request.dataset_version_id, user.id)
+    if hosted():
+        validate_hosted_experiment(ExperimentOptions(dataset_version_id=request.dataset_version_id, trial_budget=1))
+        reserve_usage("retrieval", user.id)
     return evaluate_benchmark(request.dataset_version_id, request.top_k, request.config, request.question_ids)
 
 
 @router.post("/evaluations/answer")
 def post_answer_evaluation(request: AnswerRequest, user: CurrentUser) -> AnswerScore:
     require_version(request.dataset_version_id, user.id)
+    if request.use_ragas:
+        reserve_usage("answers", user.id)
     try:
         return evaluate_answer(request)
     except (UnknownEvaluationInputError, AnswerProviderUnavailable, SQLAlchemyError, DatabaseConfigurationError):
@@ -108,6 +115,9 @@ def post_answer_evaluation(request: AnswerRequest, user: CurrentUser) -> AnswerS
 @router.post("/evaluations/generate")
 def post_generate_answer(request: GenerateRequest, user: CurrentUser) -> GenerationScore:
     require_version(request.dataset_version_id, user.id)
+    if hosted():
+        validate_hosted_experiment(ExperimentOptions(dataset_version_id=request.dataset_version_id, trial_budget=1))
+    reserve_usage("answers", user.id)
     try:
         return generate_answer(request)
     except AnswerResponseError as error:
@@ -122,6 +132,18 @@ def post_generate_answer(request: GenerateRequest, user: CurrentUser) -> Generat
 @router.post("/experiments", status_code=202)
 def post_experiment(options: ExperimentOptions, user: CurrentUser) -> ExperimentSummary:
     require_version(options.dataset_version_id, user.id)
+    if hosted():
+        validate_hosted_experiment(options)
+        reserve_usage("experiments", user.id)
+        experiment = create_experiment(options)
+        try:
+            dispatch_hosted_experiment(experiment.id)
+        except OSError as error:
+            logger.exception("Could not start hosted experiment %s", experiment.id)
+            record_enqueue_failure(experiment.id, "The hosted workflow could not start. Try again later.")
+            raise HTTPException(503, "The hosted workflow could not start. Try again later.") from error
+        return experiment
+
     experiment = create_experiment(options)
     try:
         run_experiment.apply_async(args=[str(experiment.id)], retry=False)
@@ -154,6 +176,7 @@ def post_trial_answer(experiment_id: UUID, number: int, request: TrialAnswerRequ
     saved_trial = get_trial(experiment_id, number)
     if saved_trial.result is None:
         raise HTTPException(409, "This trial has no saved retrieval results.")
+    reserve_usage("answers", user.id)
 
     try:
         return generate_trial_answer(saved_trial.result, request)
@@ -176,6 +199,9 @@ def post_recommendation_question(
     recommendation = get_experiment(experiment_id).recommendation
     if recommendation is None:
         raise HTTPException(409, "This experiment has no recommendation yet.")
+    reserve_usage("retrieval", user.id)
+    if request.generate_answer or request.decompose:
+        reserve_usage("answers", user.id)
     return ask_recommendation(recommendation, request)
 
 

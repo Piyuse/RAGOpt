@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_engine
@@ -38,14 +39,17 @@ def extract_pdf_text(contents: bytes) -> str:
     return text
 
 
-def store_text_document(filename: str, text: str, owner_id: UUID) -> TextDocument:
-    document = TextDocument(id=uuid4(), filename=filename, text=text)
+def store_text_document(filename: str, text: str, owner_id: UUID, *, document_id: UUID | None = None) -> TextDocument:
+    document = TextDocument(id=document_id or uuid4(), filename=filename, text=text)
 
-    with Session(get_engine()) as session:
-        session.add(
-            DocumentRow(id=document.id, filename=document.filename, text=document.text, owner_id=owner_id)
-        )
-        session.commit()
+    try:
+        with Session(get_engine()) as session, session.begin():
+            session.add(DocumentRow(id=document.id, filename=document.filename, text=document.text, owner_id=owner_id))
+    except IntegrityError:
+        existing = get_text_document(document.id, owner_id) if document_id is not None else None
+        if existing is None:
+            raise
+        return existing
 
     return document
 

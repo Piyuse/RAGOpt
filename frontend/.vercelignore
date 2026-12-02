@@ -1,0 +1,8 @@
+.env*
+.next/
+.vercel/
+.workflow-data/
+node_modules/
+dist/
+public/_ragopt/
+next-env.d.ts

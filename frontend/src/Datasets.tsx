@@ -34,6 +34,13 @@ export default function Datasets({ workspace, refresh }: { workspace: Workspace;
     <div className="grid gap-5 lg:grid-cols-2">
       <section className="panel">
         <h2>Documents</h2>
+        {import.meta.env.VITE_RAGOPT_HOSTED === "1" && <form className="mb-4" onSubmit={(event) => void submit(event, async () => {
+          const sample = await api<{ dataset_id: string }>("/api/hosted/sample", {});
+          setDatasetId(sample.dataset_id);
+          return "Sample dataset published. Open Experiments to run an optimization.";
+        })}>
+          <button type="submit" className="secondary" disabled={pending}>Load sample dataset</button>
+        </form>}
         <DocumentUpload onUploaded={refresh} />
         <form className="mt-4 grid gap-3" onSubmit={(event) => void submit(event, async (form) => {
           const created = await api<Dataset>("/api/datasets", { name: form.get("name"), document_ids: selected });

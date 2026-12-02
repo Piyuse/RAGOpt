@@ -108,7 +108,8 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
           </select></label>
           {!labeled.length && <p className="muted">Publish a dataset version with questions to start.</p>}
           <div className="grid grid-cols-2 gap-3">
-            <label>Trial budget<input type="number" name="budget" defaultValue={12} min={1} max={100} required /></label>
+            <label>Trial budget<input type="number" name="budget" defaultValue={import.meta.env.VITE_RAGOPT_HOSTED === "1" ? 6 : 12}
+              min={1} max={import.meta.env.VITE_RAGOPT_HOSTED === "1" ? 8 : 100} required /></label>
             <label>Results per query<input type="number" name="top_k" defaultValue={3} min={1} max={20} required /></label>
           </div>
           <label>Priority<select name="priority" defaultValue="balanced">

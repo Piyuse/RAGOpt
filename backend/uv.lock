@@ -269,6 +269,7 @@ dependencies = [
     { name = "alembic" },
     { name = "celery", extra = ["redis"] },
     { name = "fastapi" },
+    { name = "openai" },
     { name = "optuna" },
     { name = "pg8000" },
     { name = "pypdf" },
@@ -285,7 +286,6 @@ answers = [
     { name = "langchain-community" },
     { name = "langchain-core" },
     { name = "langchain-openai" },
-    { name = "openai" },
     { name = "ragas" },
 ]
 
@@ -304,7 +304,7 @@ requires-dist = [
     { name = "langchain-community", marker = "extra == 'answers'", specifier = "<0.4" },
     { name = "langchain-core", marker = "extra == 'answers'", specifier = "<1" },
     { name = "langchain-openai", marker = "extra == 'answers'", specifier = "<1" },
-    { name = "openai", marker = "extra == 'answers'", specifier = "<3" },
+    { name = "openai", specifier = "<3" },
     { name = "optuna", specifier = ">=5.1.0" },
     { name = "pg8000", specifier = ">=1.31.6" },
     { name = "pypdf", specifier = ">=7.1.1" },

@@ -7,13 +7,24 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:hosted": "node scripts/build-hosted.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@vercel/blob": "2.3",
+    "next": "^16.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "workflow": "^5.8.1"
+  },
+  "overrides": {
+    "@oclif/core": { "minimatch": "11.0.1" },
+    "@vercel/cli-config": "0.4.0",
+    "@vercel/queue": { "minimatch": "11.0.1" },
+    "cross-spawn": "7.1.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

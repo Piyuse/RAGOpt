@@ -1,0 +1,21 @@
+[Unit]
+Description=RAGOpt API
+After=network.target postgresql.service redis-server.service
+Requires=postgresql.service redis-server.service
+
+[Service]
+User=ragopt
+Group=ragopt
+WorkingDirectory=/srv/ragopt/backend
+EnvironmentFile=/etc/ragopt/ragopt.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=FASTEMBED_CACHE_PATH=/var/lib/ragopt/models
+StateDirectory=ragopt
+ExecStart=/srv/ragopt/backend/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

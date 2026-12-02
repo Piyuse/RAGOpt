@@ -98,46 +98,38 @@ def snapshot_questions(session: Session, dataset_id: UUID) -> list[VersionQuesti
 
 
 def create_dataset_version(dataset_id: UUID) -> DatasetVersion:
-    version_id = uuid4()
-
     with Session(get_engine()) as session, session.begin():
-        if session.get(DatasetRow, dataset_id) is None:
-            raise UnknownDatasetError("Dataset not found.")
+        return publish_dataset_version(session, dataset_id)
 
-        rows = session.execute(
-            select(DocumentRow.id, DocumentRow.filename, DocumentRow.text)
-            .join(DatasetDocumentRow, DatasetDocumentRow.document_id == DocumentRow.id)
-            .where(DatasetDocumentRow.dataset_id == dataset_id)
-            .order_by(DocumentRow.id)
-        ).all()
 
-        manifest = [
-            (str(document_id), filename, sha256(text.encode("utf-8")).hexdigest())
-            for document_id, filename, text in rows
-        ]
-        questions = snapshot_questions(session, dataset_id)
-        fingerprint_input = (
-            {"documents": manifest, "questions": questions} if questions else manifest
-        )
-        manifest_bytes = json.dumps(fingerprint_input, separators=(",", ":")).encode(
-            "utf-8"
-        )
-        fingerprint = sha256(manifest_bytes).hexdigest()
-        document_ids = tuple(document_id for document_id, _, _ in rows)
+def publish_dataset_version(session: Session, dataset_id: UUID) -> DatasetVersion:
+    version_id = uuid4()
+    if session.get(DatasetRow, dataset_id) is None:
+        raise UnknownDatasetError("Dataset not found.")
 
-        session.add(
-            DatasetVersionRow(
-                id=version_id,
-                dataset_id=dataset_id,
-                fingerprint=fingerprint,
-                questions=questions,
-            )
-        )
-        session.flush()
-        session.add_all(
-            DatasetVersionDocumentRow(version_id=version_id, document_id=document_id)
-            for document_id in document_ids
-        )
+    rows = session.execute(
+        select(DocumentRow.id, DocumentRow.filename, DocumentRow.text)
+        .join(DatasetDocumentRow, DatasetDocumentRow.document_id == DocumentRow.id)
+        .where(DatasetDocumentRow.dataset_id == dataset_id)
+        .order_by(DocumentRow.id)
+    ).all()
+
+    manifest = [
+        (str(document_id), filename, sha256(text.encode("utf-8")).hexdigest())
+        for document_id, filename, text in rows
+    ]
+    questions = snapshot_questions(session, dataset_id)
+    fingerprint_input = {"documents": manifest, "questions": questions} if questions else manifest
+    manifest_bytes = json.dumps(fingerprint_input, separators=(",", ":")).encode("utf-8")
+    fingerprint = sha256(manifest_bytes).hexdigest()
+    document_ids = tuple(document_id for document_id, _, _ in rows)
+
+    session.add(DatasetVersionRow(id=version_id, dataset_id=dataset_id, fingerprint=fingerprint, questions=questions))
+    session.flush()
+    session.add_all(
+        DatasetVersionDocumentRow(version_id=version_id, document_id=document_id)
+        for document_id in document_ids
+    )
 
     return DatasetVersion(
         id=version_id,
