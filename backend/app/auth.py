@@ -21,6 +21,7 @@ COOKIE = "ragopt_session"
 SESSION_AGE = timedelta(days=7)
 CODE = Annotated[str, StringConstraints(pattern=r"^[0-9]{8}$")]
 INVALID_CODE = "The verification code is incorrect or expired. Try again or request a new code."
+EMAIL_ALREADY_REGISTERED = "An account already uses this email. Sign in instead."
 
 
 class EmailAddress(BaseModel):
@@ -112,8 +113,9 @@ def signup_code(data: EmailAddress, request: Request) -> Response:
     email = data.email.lower()
     with Session(get_engine()) as session:
         exists = session.scalar(select(UserRow.id).where(UserRow.email == email)) is not None
-    if not exists:
-        send_code(email, "signup")
+    if exists:
+        raise HTTPException(409, EMAIL_ALREADY_REGISTERED)
+    send_code(email, "signup")
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
@@ -135,7 +137,7 @@ def signup(data: Signup, request: Request, response: Response) -> CurrentAccount
                 session.flush()
                 token = start_session(session, account.id)
     except IntegrityError as error:
-        raise HTTPException(409, "An account already uses this email. Sign in instead.") from error
+        raise HTTPException(409, EMAIL_ALREADY_REGISTERED) from error
     if token is None:
         raise HTTPException(400, INVALID_CODE)
     return session_response(response, account, token)
