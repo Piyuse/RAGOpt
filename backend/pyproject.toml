@@ -5,6 +5,7 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
     "celery[redis]>=5.7.0",
+    "email-validator>=2.4.0",
     "fastapi>=0.165.0",
     "openai<3",
     "optuna>=5.1.0",

@@ -22,9 +22,14 @@ Set the root directory to `backend` and the framework to FastAPI. Set these vari
 | `HF_HOME` | `/tmp/ragopt-huggingface` |
 | `FASTEMBED_CACHE_PATH` | `/tmp/ragopt-fastembed` |
 | `RAGOPT_BLOB_HOST`, `BLOB_READ_WRITE_TOKEN` | Private Blob hostname and token |
+| `RESEND_API_KEY` | Resend sending key, stored as a production secret |
+| `RAGOPT_EMAIL_FROM` | Sender address on your verified Resend domain |
+| `RAGOPT_EMAIL_CODE_SECRET` | Random secret of at least 32 characters, stored as a production secret |
 | `OPENAI_API_KEY` | Optional. Enables generated answers and decomposition. |
 
 Vercel Functions can write to `/tmp`. The cache paths let FastEmbed download embedding and reranking models and reuse them on warm instances.
+
+Signup sends an eight-digit code before creating an account. Existing users enter their current password and verify their email when they next sign in. Configure Resend and confirm delivery to a test mailbox before promoting this release. Existing workspaces are kept. For local development, set the same three email variables in the backend environment and apply the migration.
 
 Before exposing the API, apply migrations against the hosted database. From `backend`, set `RAGOPT_DATABASE_URL` to the direct connection URL in `.env.hosted`, then run:
 
@@ -43,7 +48,7 @@ Every hosted experiment persists one trial per workflow step. Public limits incl
 
 ## Verify before sharing
 
-1. Open the public site, create an account, and refresh `/app` to verify the session.
+1. Open the public site, create an account using a mailbox you control, and verify the emailed code. Refresh `/app` to verify the session.
 2. Upload a PDF and check evidence matching. Use a PDF larger than 4.5 MB to verify direct Blob uploads as well.
 3. In **Datasets**, choose **Load sample dataset**. Run a six-trial optimization and reload during the run. Check that each trial has metrics and that the hybrid comparison shows results with and without the cross-encoder.
 4. Compare evidence, export JSON, and ask a new question in **Test recommendation**. With the answer provider configured, verify the citations link to the retrieved passages.

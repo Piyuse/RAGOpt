@@ -81,33 +81,69 @@ function ExperimentPreview() {
 
 function AccountForm({ mode }: { mode: Mode }) {
   const signup = mode === "signup";
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [verifying, setVerifying] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const title = signup ? "Create account" : "Sign in";
+  const title = verifying ? "Verify your email" : signup ? "Create account" : "Sign in";
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
+  async function authenticate(code?: string) {
     setPending(true);
     setError("");
     try {
-      await api<Account>(`/api/auth/${mode}`, { email: form.get("email"), password: form.get("password") });
+      if (signup && !code) {
+        await api<void>("/api/auth/signup/code", { email });
+        setVerifying(true);
+        return;
+      }
+      const result = await api<Account | { verification_required: true }>(`/api/auth/${mode}`, { email, password, code });
+      if ("verification_required" in result) {
+        setVerifying(true);
+        return;
+      }
       window.location.replace("/app");
     } catch (problem) {
       setError(errorMessage(problem));
+    } finally {
       setPending(false);
     }
   }
 
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const code = new FormData(event.currentTarget).get("code");
+    void authenticate(typeof code === "string" ? code : undefined);
+  }
+
+  function changeEmail() {
+    setVerifying(false);
+    setPassword("");
+    setError("");
+  }
+
   return <section className="front-auth-card" aria-labelledby="auth-title">
     <h2 id="auth-title">{title}</h2>
-    <form onSubmit={(event) => void submit(event)}>
-      <label>Email<input type="email" name="email" placeholder="you@example.com" autoComplete="email" maxLength={254} required /></label>
-      <label>Password<input type="password" name="password" autoComplete={signup ? "new-password" : "current-password"}
-        minLength={signup ? 12 : 1} maxLength={128} required aria-describedby={signup ? "password-hint" : undefined} /></label>
-      {signup && <p id="password-hint" className="front-form-note">Use at least 12 characters.</p>}
+    <form onSubmit={submit}>
+      <label>Email<input type="email" name="email" placeholder="you@example.com" autoComplete="email" maxLength={254}
+        value={email} onChange={(event) => setEmail(event.target.value)} readOnly={verifying || pending} required /></label>
+      {verifying && <>
+        <p className="front-form-note">Enter the 8-digit code from your email. It expires in 15 minutes.</p>
+        <label>Verification code<input type="text" name="code" inputMode="numeric" autoComplete="one-time-code"
+          pattern="[0-9]{8}" maxLength={8} required /></label>
+      </>}
+      {((signup && verifying) || (!signup && !verifying)) && <>
+        <label>Password<input type="password" name="password" autoComplete={signup ? "new-password" : "current-password"}
+          minLength={signup ? 12 : 1} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)}
+          readOnly={pending} required aria-describedby={signup ? "password-hint" : undefined} /></label>
+        {signup && <p id="password-hint" className="front-form-note">Use at least 12 characters.</p>}
+      </>}
       {error && <p role="alert" className="front-form-error">{error}</p>}
-      <button type="submit" disabled={pending}>{pending ? (signup ? "Creating account…" : "Signing in…") : title}</button>
+      <button type="submit" disabled={pending}>{pending ? "Please wait…" : signup && !verifying ? "Send verification code" : title}</button>
+      {verifying && <>
+        <button type="button" className="secondary" disabled={pending} onClick={() => void authenticate()}>Resend code</button>
+        <button type="button" className="secondary" disabled={pending} onClick={changeEmail}>Change email</button>
+      </>}
     </form>
     <p className="front-form-note">{signup ? "Already have an account?" : "New to RAGOpt?"}{" "}
       <a className="front-text-link" href={signup ? "/?account=login" : "/?account=signup"}>{signup ? "Sign in" : "Create account"}</a>
