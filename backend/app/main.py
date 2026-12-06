@@ -1,10 +1,11 @@
 import os
 import re
 from http.client import HTTPSConnection
+from itertools import islice
 from typing import Annotated, BinaryIO, Literal
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Query, Request, Response, UploadFile
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -15,7 +16,7 @@ from app.answers import AnswerProviderUnavailable
 from app.auth import CurrentUser, router as auth_router
 from app.dashboard import router
 from app.database import DatabaseConfigurationError, check_database
-from app.dataset_questions import InvalidEvidenceError, QuestionInput, add_dataset_question, add_dataset_questions
+from app.dataset_questions import EvidenceInput, InvalidEvidenceError, QuestionInput, add_dataset_question, add_dataset_questions
 from app.datasets import (
     UnknownDatasetError,
     UnknownDocumentError,
@@ -24,8 +25,7 @@ from app.datasets import (
 )
 from app.demo import create_sample_dataset
 from app.documents import (
-    PdfExtractionError,
-    extract_pdf_text,
+    evidence_blocks,
     get_text_document,
     store_text_document,
 )
@@ -39,6 +39,7 @@ from app.experiments import ExperimentOptions, UnknownExperimentError
 from app.hosted_experiments import router as hosted_experiments_router, validate_hosted_experiment
 from app.hosting import HOSTED_TEXT_LIMIT, hosted, reserve_usage
 from app.ownership import require_dataset, require_version
+from app.pdf_extraction import PdfExtractionError, extract_pdf
 from app.retrieval import SearchHit, retrieve_passages
 
 app = FastAPI(title="RAGOpt")
@@ -135,9 +136,11 @@ def save_document_upload(filename: str, source: BinaryIO, user_id: UUID, documen
     if len(contents) > max_bytes:
         raise HTTPException(status_code=413, detail=f"File exceeds {limit_mib} MiB.")
 
+    blocks = None
     try:
         if extension == ".pdf":
-            text = extract_pdf_text(contents)
+            extracted = extract_pdf(contents)
+            text, blocks = extracted.text, extracted.blocks
         else:
             text = contents.decode("utf-8-sig")
     except UnicodeDecodeError as error:
@@ -153,11 +156,45 @@ def save_document_upload(filename: str, source: BinaryIO, user_id: UUID, documen
         raise HTTPException(413, f"Hosted documents support up to {HOSTED_TEXT_LIMIT:,} extracted characters.")
 
     try:
-        document = store_text_document(filename, text, user_id, document_id=document_id)
+        document = store_text_document(filename, text, user_id, document_id=document_id, blocks=blocks)
     except (KeyError, SQLAlchemyError) as error:
         raise HTTPException(status_code=503, detail="Database unavailable.") from error
 
     return DocumentUploadResponse(id=document.id, filename=document.filename)
+
+
+class EvidenceBlockView(BaseModel):
+    page: int | None
+    kind: Literal["text", "table_row"]
+    start_offset: int
+    end_offset: int
+    text: str
+
+
+class DocumentEvidenceView(BaseModel):
+    blocks: list[EvidenceBlockView]
+    next_offset: int | None
+
+
+@app.get("/api/documents/{document_id}/evidence")
+def get_document_evidence(
+    document_id: UUID, user: CurrentUser, response: Response,
+    q: Annotated[str, Query(max_length=200)] = "",
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    limit: Annotated[int, Query(ge=1, le=30)] = 12,
+) -> DocumentEvidenceView:
+    document = get_text_document(document_id, user.id)
+    if document is None:
+        raise HTTPException(404, "Document not found.")
+    response.headers["Cache-Control"] = "private, no-store"
+    term = q.strip().casefold()
+    blocks = (
+        EvidenceBlockView(**block, text=document.text[block["start_offset"]:block["end_offset"]])
+        for block in evidence_blocks(document)
+    )
+    matches = (block for block in blocks if term in block.text.casefold())
+    page = list(islice(matches, offset, offset + limit + 1))
+    return DocumentEvidenceView(blocks=page[:limit], next_offset=offset + limit if len(page) > limit else None)
 
 
 class HostedPdf(BaseModel):
@@ -290,11 +327,6 @@ def post_dataset_version(dataset_id: UUID, user: CurrentUser) -> DatasetVersionR
     )
 
 
-class EvidenceInput(BaseModel):
-    document_id: UUID
-    quote: str = Field(min_length=1, max_length=2000)
-
-
 class DatasetQuestionCreateRequest(BaseModel):
     question: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
@@ -329,7 +361,7 @@ def post_dataset_question(
             dataset_id,
             request.question,
             request.reference_answer,
-            [(item.document_id, item.quote) for item in request.evidence],
+            request.evidence,
         )
     except UnknownDatasetError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
@@ -350,7 +382,7 @@ def import_dataset_questions(
         question_ids = add_dataset_questions(dataset_id, [
             QuestionInput(
                 item.question, item.reference_answer,
-                [(span.document_id, span.quote) for span in item.evidence],
+                item.evidence,
             ) for item in request.questions
         ])
     except UnknownDatasetError as error:

@@ -65,8 +65,8 @@ def load_benchmark(version_id: UUID) -> tuple[list[TextDocument], list[VersionQu
         if version is None:
             raise UnknownEvaluationInputError("Dataset version not found.")
 
-        rows = session.scalars(
-            select(DocumentRow)
+        rows = session.execute(
+            select(DocumentRow.id, DocumentRow.filename, DocumentRow.text)
             .join(DatasetVersionDocumentRow, DatasetVersionDocumentRow.document_id == DocumentRow.id)
             .where(DatasetVersionDocumentRow.version_id == version_id)
             .order_by(DocumentRow.id)

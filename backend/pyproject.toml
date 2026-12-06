@@ -9,6 +9,7 @@ dependencies = [
     "fastapi>=0.165.0",
     "openai<3",
     "optuna>=5.1.0",
+    "pdfplumber>=0.11.11",
     "pg8000>=1.31.6",
     "pypdf>=7.1.1",
     "python-multipart>=0.0.34",

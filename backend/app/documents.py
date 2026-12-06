@@ -1,15 +1,16 @@
+import re
+from collections.abc import Iterator
 from dataclasses import dataclass
-from io import BytesIO
 from uuid import UUID, uuid4
 
-from pypdf import PdfReader
-from pypdf.errors import PyPdfError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_engine
-from app.models import DocumentRow
+from app.models import DocumentBlock, DocumentRow
+
+PARAGRAPH_BREAK = r"\r?\n[ \t]*\r?\n"
 
 
 @dataclass(frozen=True)
@@ -17,34 +18,46 @@ class TextDocument:
     id: UUID
     filename: str
     text: str
+    blocks: list[DocumentBlock] | None = None
 
 
-class PdfExtractionError(Exception):
-    pass
+def plain_text_blocks(text: str) -> Iterator[DocumentBlock]:
+    offset = 0
+    for paragraph in re.split(f"({PARAGRAPH_BREAK})", text):
+        if excerpt := paragraph.strip():
+            start = offset + len(paragraph) - len(paragraph.lstrip())
+            yield {"page": None, "kind": "text", "start_offset": start, "end_offset": start + len(excerpt)}
+        offset += len(paragraph)
 
 
-def extract_pdf_text(contents: bytes) -> str:
-    try:
-        with PdfReader(BytesIO(contents)) as reader:
-            if reader.is_encrypted:
-                raise PdfExtractionError("Upload an unencrypted PDF.")
+def evidence_blocks(document: TextDocument) -> Iterator[DocumentBlock]:
+    source = document.blocks if document.blocks is not None else plain_text_blocks(document.text)
+    for block in source:
+        start, end = block["start_offset"], block["end_offset"]
+        while block["kind"] == "text" and end - start > 2000:
+            boundary = start + 2000
+            for separator in ("\n", " "):
+                found = document.text.rfind(separator, start + 1000, boundary)
+                if found != -1:
+                    boundary = found + 1
+                    break
+            yield {**block, "start_offset": start, "end_offset": boundary}
+            start = boundary
+        yield {**block, "start_offset": start}
 
-            text = "\n\n".join(page.extract_text().strip() for page in reader.pages)
-    except (PyPdfError, ValueError, KeyError, TypeError, NotImplementedError) as error:
-        raise PdfExtractionError("Could not read the PDF.") from error
 
-    if not text.strip():
-        raise PdfExtractionError("The PDF has no extractable text. Upload a text-based PDF.")
-
-    return text
-
-
-def store_text_document(filename: str, text: str, owner_id: UUID, *, document_id: UUID | None = None) -> TextDocument:
-    document = TextDocument(id=document_id or uuid4(), filename=filename, text=text)
+def store_text_document(
+    filename: str, text: str, owner_id: UUID, *, document_id: UUID | None = None,
+    blocks: list[DocumentBlock] | None = None,
+) -> TextDocument:
+    document = TextDocument(id=document_id or uuid4(), filename=filename, text=text, blocks=blocks)
 
     try:
         with Session(get_engine()) as session, session.begin():
-            session.add(DocumentRow(id=document.id, filename=document.filename, text=document.text, owner_id=owner_id))
+            session.add(DocumentRow(
+                id=document.id, filename=document.filename, text=document.text,
+                owner_id=owner_id, blocks=document.blocks,
+            ))
     except IntegrityError:
         existing = get_text_document(document.id, owner_id) if document_id is not None else None
         if existing is None:
@@ -60,4 +73,4 @@ def get_text_document(document_id: UUID, owner_id: UUID) -> TextDocument | None:
         if row is None:
             return None
 
-        return TextDocument(id=row.id, filename=row.filename, text=row.text)
+        return TextDocument(id=row.id, filename=row.filename, text=row.text, blocks=row.blocks)

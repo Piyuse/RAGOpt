@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 from sqlalchemy.orm import Session
 
 from app.database import get_engine
-from app.dataset_questions import QuestionInput, save_question
+from app.dataset_questions import EvidenceInput, QuestionInput, save_question
 from app.datasets import publish_dataset_version
 from app.models import DatasetDocumentRow, DatasetRow, DocumentRow
 
@@ -30,7 +30,8 @@ def create_sample_dataset(owner_id: UUID) -> tuple[UUID, UUID]:
         session.flush()
         documents = {document_id: (filename, SAMPLE_TEXT)}
         for question, answer, evidence in SAMPLE_ITEMS:
-            save_question(session, dataset_id, QuestionInput(question, answer, [(document_id, evidence)]), documents)
+            question_input = QuestionInput(question, answer, [EvidenceInput(document_id=document_id, quote=evidence)])
+            save_question(session, dataset_id, question_input, documents)
         session.flush()
         version = publish_dataset_version(session, dataset_id)
     return dataset_id, version.id

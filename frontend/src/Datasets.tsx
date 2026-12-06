@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, errorMessage } from "./api";
 import DocumentUpload from "./DocumentUpload";
+import EvidencePicker, { type EvidenceSelection } from "./EvidencePicker";
 import type { Dataset, Version, Workspace } from "./types";
 
 type Submit = (event: FormEvent<HTMLFormElement>, action: (form: FormData) => Promise<string>) => Promise<void>;
@@ -106,34 +107,57 @@ export default function Datasets({ workspace, refresh }: { workspace: Workspace;
 function QuestionForm({ dataset, workspace, pending, submit }: {
   dataset: Dataset; workspace: Workspace; pending: boolean; submit: Submit;
 }) {
-  const [evidenceCount, setEvidenceCount] = useState(1);
+  const [evidence, setEvidence] = useState<{ documentId: string; selection?: EvidenceSelection }[]>([{ documentId: "" }]);
+  const [pickerIndex, setPickerIndex] = useState<number | null>(null);
+  const documents = workspace.documents.filter((document) => dataset.document_ids.includes(document.id));
+
+  function updateEvidence(index: number, documentId: string, selection?: EvidenceSelection) {
+    setEvidence((items) => items.map((item, position) => position === index ? { documentId, selection } : item));
+    setPickerIndex(null);
+  }
+
+  function removeLast() {
+    if (pickerIndex === evidence.length - 1) setPickerIndex(null);
+    setEvidence((items) => items.slice(0, -1));
+  }
+
   return <form className="mt-4 grid gap-3" onSubmit={(event) => void submit(event, async (form) => {
     const answer = String(form.get("reference_answer") ?? "").trim();
     if (!answer) throw new Error("Enter a reference answer.");
     await api(`/api/datasets/${dataset.id}/questions`, {
       question: form.get("question"), reference_answer: answer,
-      evidence: Array.from({ length: evidenceCount }, (_, index) => ({
-        document_id: form.get(`document-${index}`), quote: form.get(`quote-${index}`),
-      })),
+      evidence: evidence.map(({ documentId, selection }, index) => selection ? {
+        document_id: documentId, start_offset: selection.start_offset, end_offset: selection.end_offset,
+      } : { document_id: documentId, quote: form.get(`quote-${index}`) }),
     });
     return "Saved the evaluation question.";
   })}>
     <label>Question<input name="question" required maxLength={500} /></label>
     <label>Reference answer<textarea name="reference_answer" required maxLength={2000} rows={2} /></label>
-    {Array.from({ length: evidenceCount }, (_, index) => (
+    {evidence.map(({ documentId, selection }, index) => (
       <div className="evidence-form" key={index}>
-        <label>Evidence document<select name={`document-${index}`} required>
+        <label>Evidence document<select value={documentId} onChange={(event) => updateEvidence(index, event.target.value)} required>
           <option value="">Select a document</option>
-          {workspace.documents.filter((document) => dataset.document_ids.includes(document.id)).map((document) => (
+          {documents.map((document) => (
             <option key={document.id} value={document.id}>{document.filename}</option>
           ))}
         </select></label>
-        <label>Exact evidence quote {index + 1}<textarea name={`quote-${index}`} required maxLength={2000} rows={2} /></label>
+        {selection ? <label>Selected evidence {index + 1}<textarea readOnly value={selection.text} rows={2} /></label>
+          : <label>Exact evidence quote {index + 1}<textarea name={`quote-${index}`} required maxLength={2000} rows={2} /></label>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="secondary" disabled={!documentId || pending} onClick={() => setPickerIndex(index)}>
+            {selection ? "Change evidence selection" : "Select evidence"}
+          </button>
+          {selection && <button type="button" className="secondary" onClick={() => updateEvidence(index, documentId)}>Use a typed quote</button>}
+        </div>
+        {pickerIndex === index && documentId && <EvidencePicker documentId={documentId}
+          onClose={() => setPickerIndex(null)} onPick={(picked) => updateEvidence(index, documentId, picked)} />}
       </div>
     ))}
     <div className="flex flex-wrap gap-2">
-      <button type="button" className="secondary" disabled={evidenceCount >= 20} onClick={() => setEvidenceCount((count) => count + 1)}>Add evidence</button>
-      {evidenceCount > 1 && <button type="button" className="secondary" onClick={() => setEvidenceCount((count) => count - 1)}>Remove last</button>}
+      <button type="button" className="secondary" disabled={evidence.length >= 20}
+        onClick={() => setEvidence((items) => [...items, { documentId: "" }])}>Add evidence</button>
+      {evidence.length > 1 && <button type="button" className="secondary" onClick={removeLast}>Remove last</button>}
       <button disabled={pending}>Save question</button>
     </div>
   </form>;

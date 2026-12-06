@@ -108,7 +108,11 @@ Set `RAGOPT_QDRANT_URL=http://127.0.0.1:6333` in `backend/.env` and restart the 
 3. Publish the version. In **Experiments**, pick it and run a budget of four trials with K set to 1. FastEmbed downloads each embedding model the first time that model is used.
 4. Open a completed trial to inspect the retrieved passages and annotated evidence. Compare it with the baseline and download **Export JSON**.
 
-TXT, Markdown, and PDFs with selectable text are supported. Evidence matching tries the exact quote first, then allows spacing and line breaks to differ. The words and punctuation must still match. If a quote matches more than once, use a longer excerpt. For PDFs, the Search view shows the text extracted by pypdf, including any changes to reading order. Saved evidence spans refer to the original indexed text.
+TXT, Markdown, and PDFs with selectable text are supported. For newly uploaded PDFs, RAGOpt extracts detected tables one row at a time and records the page for each row and passage. Pages without detected tables use plain-text extraction.
+
+In **Datasets**, choose an evidence document and click **Select evidence**. Find a phrase or browse the extracted passages. Add a row or highlight a shorter passage before adding it. Select each supporting passage separately when the evidence is spread across the document. Selected passages refer to exact positions in the indexed text, so they can identify one occurrence of a repeated phrase. You can also type an exact quote, which must resolve to a unique passage.
+
+Re-upload a PDF to use the new table extraction. Existing documents still open in the picker with their saved text, and published versions keep their original evidence and scores.
 
 For several questions at once, select a dataset and open **Import questions from JSON**. Use document IDs from the upload response. The file can be an array of entries like this:
 

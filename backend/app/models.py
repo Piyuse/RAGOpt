@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 from uuid import UUID
 
 from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, Text, Uuid, func, text
@@ -48,6 +48,13 @@ class SessionRow(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class DocumentBlock(TypedDict):
+    page: int | None
+    kind: Literal["text", "table_row"]
+    start_offset: int
+    end_offset: int
+
+
 class DocumentRow(Base):
     __tablename__ = "documents"
 
@@ -55,6 +62,7 @@ class DocumentRow(Base):
     filename: Mapped[str] = mapped_column(Text)
     text: Mapped[str] = mapped_column(Text)
     owner_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    blocks: Mapped[list[DocumentBlock] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class DatasetRow(Base):

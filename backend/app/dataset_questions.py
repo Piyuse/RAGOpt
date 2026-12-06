@@ -2,6 +2,7 @@ import re
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -14,11 +15,27 @@ class InvalidEvidenceError(Exception):
     pass
 
 
+class EvidenceInput(BaseModel):
+    document_id: UUID
+    quote: str | None = Field(default=None, min_length=1, max_length=2000)
+    start_offset: int | None = Field(default=None, ge=0, strict=True)
+    end_offset: int | None = Field(default=None, gt=0, strict=True)
+
+    @model_validator(mode="after")
+    def validate_input(self) -> "EvidenceInput":
+        if self.quote is not None:
+            if self.start_offset is not None or self.end_offset is not None:
+                raise ValueError("Provide a quote or a text selection for each piece of evidence.")
+        elif self.start_offset is None or self.end_offset is None or not 1 <= self.end_offset - self.start_offset <= 2000:
+            raise ValueError("Select between 1 and 2,000 characters for each piece of evidence.")
+        return self
+
+
 @dataclass(frozen=True)
 class QuestionInput:
     question: str
     reference_answer: str
-    evidence: list[tuple[UUID, str]]
+    evidence: list[EvidenceInput]
 
 
 def find_evidence_span(text: str, quote: str) -> tuple[int, int]:
@@ -49,13 +66,13 @@ def add_dataset_question(
     dataset_id: UUID,
     question: str,
     reference_answer: str,
-    evidence: list[tuple[UUID, str]],
+    evidence: list[EvidenceInput],
 ) -> UUID:
     return add_dataset_questions(dataset_id, [QuestionInput(question, reference_answer, evidence)])[0]
 
 
 def add_dataset_questions(dataset_id: UUID, questions: list[QuestionInput]) -> list[UUID]:
-    requested_ids = {document_id for item in questions for document_id, _ in item.evidence}
+    requested_ids = {evidence.document_id for item in questions for evidence in item.evidence}
     with Session(get_engine()) as session, session.begin():
         if session.get(DatasetRow, dataset_id) is None:
             raise UnknownDatasetError("Dataset not found.")
@@ -74,13 +91,20 @@ def save_question(
 ) -> UUID:
     question_id = uuid4()
     spans: set[tuple[UUID, int, int]] = set()
-    for index, (document_id, quote) in enumerate(item.evidence, start=1):
+    for index, evidence in enumerate(item.evidence, start=1):
+        document_id = evidence.document_id
         document = documents.get(document_id)
         if document is None:
             raise InvalidEvidenceError(f"Evidence {index}: Select a document from this dataset.")
         filename, text = document
         try:
-            start, end = find_evidence_span(text, quote)
+            if evidence.quote is not None:
+                start, end = find_evidence_span(text, evidence.quote)
+            else:
+                start, end = evidence.start_offset, evidence.end_offset
+                assert start is not None and end is not None
+                if end > len(text) or not text[start:end].strip():
+                    raise InvalidEvidenceError("Select a non-empty passage within the document.")
         except InvalidEvidenceError as error:
             raise InvalidEvidenceError(f'Evidence {index} in "{filename}": {error}') from error
         spans.add((document_id, start, end))
