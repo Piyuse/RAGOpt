@@ -11,10 +11,17 @@ export type Metrics = {
   mean_recall_at_k: number; mrr_at_k: number; mean_ndcg_at_k: number;
   p95_latency_ms: number; indexing_ms: number; estimated_cost_usd: number | null;
 };
+export type ComparisonRange = { minimum: number; maximum: number; step: number };
+export type ControlledComparison = {
+  embedding_models: [string, string]; chunk_size: ComparisonRange; chunk_overlap: ComparisonRange;
+  chunking: "fixed" | "paragraph"; retrieval: "dense" | "hybrid";
+  reranker: "none" | "term_coverage" | "cross_encoder"; candidate_pool_size: number | null;
+};
 export type ExperimentOptions = {
   dataset_version_id: string; trial_budget: number; top_k: number; seed: number;
   priority: string; max_latency_ms?: number; max_cost_usd?: number; compute_usd_per_hour?: number;
   holdout_fraction?: number;
+  comparison?: ControlledComparison | null;
 };
 export type ExperimentSummary = {
   id: string; dataset_version_id: string; status: string; created_at: string; error: string | null;
@@ -27,6 +34,7 @@ export type Experiment = ExperimentSummary & {
   recommendation: {
     trial_number: number; config: Pipeline; metrics: Metrics; holdout_question_ids: string[];
     holdout_metrics: Metrics | null; holdout_baseline_metrics: Metrics | null;
+    comparison_trial_number?: number | null;
   } | null;
 };
 export type Hit = { document_id: string; filename: string; text: string; start: number; end: number; score: number };

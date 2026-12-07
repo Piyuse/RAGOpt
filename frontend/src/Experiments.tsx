@@ -1,11 +1,15 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, errorMessage } from "./api";
-import { embeddingLabel, money, percent, rerankerLabel, retrievalLabels } from "./experimentComparison";
+import ComparisonFields from "./ComparisonFields";
+import { comparisonError, comparisonTrialCount, defaultComparison, embeddingLabel, money, percent, rerankerLabel, retrievalLabels } from "./experimentComparison";
 import ExperimentInsights from "./ExperimentInsights";
 import QuestionComparison from "./QuestionComparison";
 import RecommendationPlayground from "./RecommendationPlayground";
 import QueryDetails from "./QueryDetails";
 import type { Experiment, ExperimentOptions, ExperimentSummary, TrialDetail, Workspace } from "./types";
+
+const hosted = import.meta.env.VITE_RAGOPT_HOSTED === "1";
+const trialLimit = hosted ? 8 : 100;
 
 export default function Experiments({ workspace }: { workspace: Workspace }) {
   const [runs, setRuns] = useState<ExperimentSummary[]>([]);
@@ -14,6 +18,9 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
   const [selectedTrial, setSelectedTrial] = useState<{ runId: string; detail: TrialDetail } | null>(null);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
+  const [controlled, setControlled] = useState(false);
+  const [comparison, setComparison] = useState(defaultComparison);
+  const gridError = controlled ? comparisonError(comparison, trialLimit) : "";
 
   async function refreshRuns() {
     try { setRuns(await api<ExperimentSummary[]>("/api/experiments")); }
@@ -55,11 +62,13 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (gridError) return;
     const form = new FormData(event.currentTarget);
     const optional = (key: string) => form.get(key) === "" ? undefined : Number(form.get(key));
     const options: ExperimentOptions = {
       dataset_version_id: String(form.get("version")),
-      trial_budget: Number(form.get("budget")), top_k: Number(form.get("top_k")),
+      trial_budget: controlled ? comparisonTrialCount(comparison) : Number(form.get("budget")),
+      comparison: controlled ? comparison : undefined, top_k: Number(form.get("top_k")),
       seed: Number(form.get("seed")), priority: String(form.get("priority")),
       max_latency_ms: optional("latency"), max_cost_usd: optional("cost"),
       compute_usd_per_hour: optional("hourly"),
@@ -76,6 +85,16 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
       await refreshRuns();
     } finally {
       setPending(false);
+    }
+  }
+
+  async function openTrial(runId: string, number: number) {
+    setMessage("");
+    try {
+      const detail = await api<TrialDetail>(`/api/experiments/${runId}/trials/${number}`);
+      setSelectedTrial({ runId, detail });
+    } catch (error) {
+      setMessage(errorMessage(error));
     }
   }
 
@@ -107,9 +126,15 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
             </option>)}
           </select></label>
           {!labeled.length && <p className="muted">Publish a dataset version with questions to start.</p>}
+          <label>Experiment mode<select value={controlled ? "controlled" : "automatic"}
+            onChange={(event) => setControlled(event.target.value === "controlled")}>
+            <option value="automatic">Automatic optimization</option>
+            <option value="controlled">Controlled comparison</option>
+          </select></label>
+          {controlled && <ComparisonFields comparison={comparison} update={setComparison} limit={trialLimit} />}
           <div className="grid grid-cols-2 gap-3">
-            <label>Trial budget<input type="number" name="budget" defaultValue={import.meta.env.VITE_RAGOPT_HOSTED === "1" ? 6 : 12}
-              min={1} max={import.meta.env.VITE_RAGOPT_HOSTED === "1" ? 8 : 100} required /></label>
+            {!controlled && <label>Trial budget<input type="number" name="budget" defaultValue={hosted ? 6 : 12}
+              min={1} max={trialLimit} required /></label>}
             <label>Results per query<input type="number" name="top_k" defaultValue={3} min={1} max={20} required /></label>
           </div>
           <label>Priority<select name="priority" defaultValue="balanced">
@@ -126,7 +151,9 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
               <label>Seed<input name="seed" type="number" min={0} max={4294967295} defaultValue={42} required /></label>
             </div>
           </details>
-          <button disabled={!labeled.length || pending}>{pending ? "Submitting…" : "Run optimization"}</button>
+          <button disabled={!labeled.length || pending || Boolean(gridError)}>
+            {pending ? "Submitting…" : controlled ? "Run comparison" : "Run optimization"}
+          </button>
         </form>
         <p role="status" className="feedback">{message}</p>
         <h2 className="mt-6">Recent runs</h2>
@@ -152,19 +179,14 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
             <div className="progress-row"><progress max={run.options.trial_budget} value={run.trials.length} aria-label="Trials completed" />
               <span>{run.trials.length} / {run.options.trial_budget} trials</span></div>
             {run.error && <p role="status" className="feedback">{run.error}</p>}
-            <ExperimentInsights run={run} />
+            <ExperimentInsights run={run} onOpenTrial={(number) => void openTrial(run.id, number)} />
             {run.recommendation && <RecommendationPlayground key={run.id} experimentId={run.id} />}
-            {run.trials.length > 0 && <div className="table-scroll"><table>
+            {!run.options.comparison && run.trials.length > 0 && <div className="table-scroll"><table>
               <thead><tr><th>Trial</th><th>Pipeline</th><th>nDCG</th><th>Recall</th><th>MRR</th><th>p95</th><th>Cost</th></tr></thead>
               <tbody>{run.trials.map((item) => <tr key={item.number}>
-                <td><button className="text-button" onClick={async () => {
-                  setMessage("");
-                  try {
-                    const detail = await api<TrialDetail>(`/api/experiments/${run.id}/trials/${item.number}`);
-                    setSelectedTrial({ runId: run.id, detail });
-                  }
-                  catch (error) { setMessage(errorMessage(error)); }
-                }}>{item.number === 0 ? "Baseline" : `Trial ${item.number}`}</button></td>
+                <td><button className="text-button" onClick={() => void openTrial(run.id, item.number)}>
+                  {item.number === 0 ? "Baseline" : `Trial ${item.number}`}
+                </button></td>
                 <td><strong>{retrievalLabels[item.config.retrieval]}</strong><small>{item.config.chunking} · {item.config.chunk_size} chars</small>
                   <small>{item.config.reranker === "cross_encoder" ? "Cross-encoder" : rerankerLabel(item.config)}</small></td>
                 {item.metrics ? <>

@@ -20,7 +20,7 @@ from app.experiments import (
 )
 from app.hosting import HOSTED_QUESTION_LIMIT, HOSTED_TEXT_LIMIT, HOSTED_TRIAL_LIMIT, require_workflow_secret
 from app.models import DatasetVersionDocumentRow, DatasetVersionRow, DocumentRow, ExperimentRow, TrialRow, VersionQuestion
-from app.retrieval import BASELINE_CONFIG, PipelineConfig
+from app.retrieval import PipelineConfig
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/internal/experiments", dependencies=[Depends(require_workflow_secret)], include_in_schema=False)
@@ -60,8 +60,10 @@ def dispatch_hosted_experiment(experiment_id: UUID) -> None:
 
 
 def next_pipeline(options: ExperimentOptions, trials: list[TrialRow]) -> PipelineConfig:
-    initial = initial_trial_configs()
     number = len(trials)
+    if options.comparison is not None:
+        return options.comparison.pipeline(number)
+    initial = initial_trial_configs()
     if number < len(initial):
         return initial[number]
 
@@ -109,13 +111,15 @@ def finish_experiment(
         dependency_versions={name: package_version(name) for name in ("qdrant-client", "fastembed", "rank-bm25", "optuna")},
         tuning_question_ids=[UUID(question["id"]) for question in questions],
         holdout_question_ids=[UUID(question["id"]) for question in holdout],
+        comparison_trial_number=options.comparison_trial(winner.number),
     )
     if holdout:
         try:
             winner_result = evaluate_questions(row.version_id, documents, holdout, options.top_k, config, options.compute_usd_per_hour)
             recommendation.holdout_metrics = BenchmarkMetrics.model_validate(winner_result.model_dump())
-            baseline_result = winner_result if config == BASELINE_CONFIG else evaluate_questions(
-                row.version_id, documents, holdout, options.top_k, BASELINE_CONFIG, options.compute_usd_per_hour,
+            reference = recommendation.reference_pipeline()
+            baseline_result = winner_result if config == reference else evaluate_questions(
+                row.version_id, documents, holdout, options.top_k, reference, options.compute_usd_per_hour,
             )
             recommendation.holdout_baseline_metrics = BenchmarkMetrics.model_validate(baseline_result.model_dump())
         except Exception:

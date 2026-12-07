@@ -143,6 +143,8 @@ For several questions at once, select a dataset and open **Import questions from
 
 On the same dataset version, Optuna varies fixed-window or paragraph-aware chunking, overlap, two FastEmbed models, BM25+ or dense or hybrid retrieval, and optional term-coverage or cross-encoder reranking. Hybrid uses reciprocal rank fusion. Qdrant is the vector backend.
 
+Choose **Controlled comparison** to test two embedding models with the same retrieval settings. Every chunk size and overlap combination gets a matched pair of trials. Set a range's minimum and maximum to the same value to hold it fixed. If you use a holdout, the recommended model and its paired counterpart are evaluated with the same chunk settings.
+
 For a controlled reranker comparison, run at least six trials. Trial 4 runs hybrid search with a pool of up to 60 candidates, and Trial 5 uses the same settings plus the `Xenova/ms-marco-MiniLM-L-6-v2` cross-encoder. Compare the same questions and inspect their ranks, mean nDCG, and p95 query latency. The cross-encoder downloads on first use and runs on the worker's CPU. Its per-query inference is included in p95 latency.
 
 ## Try the recommended pipeline on new questions

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.comparison import ControlledComparison
 from app.database import get_engine
 from app.evaluation import EmptyBenchmarkError, RetrievalBenchmark, UnknownEvaluationInputError, evaluate_questions, load_benchmark
 from app.models import DatasetRow, DatasetVersionRow, ExperimentRow, TrialRow, VersionQuestion
@@ -30,12 +31,23 @@ class ExperimentOptions(BaseModel):
     max_cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     compute_usd_per_hour: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     holdout_fraction: float = Field(default=0.0, ge=0, le=0.5, allow_inf_nan=False)
+    comparison: ControlledComparison | None = None
 
     @model_validator(mode="after")
-    def validate_cost(self) -> "ExperimentOptions":
+    def validate_options(self) -> "ExperimentOptions":
         if (self.max_cost_usd is not None or self.priority == "cost") and self.compute_usd_per_hour is None:
             raise ValueError("Enter an hourly compute rate to optimize or cap cost.")
+        if self.comparison is not None:
+            if self.comparison.trial_count > 100:
+                raise ValueError("Narrow the ranges to at most 100 comparison trials.")
+            self.trial_budget = self.comparison.trial_count
         return self
+
+    def comparison_trial(self, number: int) -> int | None:
+        if self.comparison is None:
+            return None
+        # Consecutive trials use the same chunk settings and alternate models.
+        return number - 1 if number % 2 else number + 1
 
 
 class BenchmarkMetrics(BaseModel):
@@ -74,6 +86,13 @@ class Recommendation(BaseModel):
     holdout_question_ids: list[UUID] = Field(default_factory=list)
     holdout_metrics: BenchmarkMetrics | None = None
     holdout_baseline_metrics: BenchmarkMetrics | None = None
+    comparison_trial_number: int | None = None
+
+    def reference_pipeline(self) -> PipelineConfig:
+        if self.options.comparison is None:
+            return BASELINE_CONFIG
+        assert self.comparison_trial_number is not None
+        return self.options.comparison.pipeline(self.comparison_trial_number)
 
 
 class ExperimentSummary(BaseModel):
@@ -153,7 +172,9 @@ def get_experiment(experiment_id: UUID) -> ExperimentDetail:
             select(TrialRow).where(TrialRow.experiment_id == experiment_id).order_by(TrialRow.number)
         )]
         recommendation = Recommendation.model_validate(row.recommendation) if row.recommendation else None
-        baseline = next((trial.metrics for trial in trials if trial.number == 0), None)
+        paired_number = recommendation.comparison_trial_number if recommendation else None
+        reference_number = paired_number if paired_number is not None else 0
+        baseline = next((trial.metrics for trial in trials if trial.number == reference_number), None)
         return ExperimentDetail(
             **summary(row).model_dump(), trials=trials, recommendation=recommendation,
             decision=explain_decision(baseline, recommendation) if recommendation else None,
@@ -240,7 +261,7 @@ def utility(metrics: BenchmarkMetrics, options: ExperimentOptions) -> tuple[bool
 
 
 def explain_decision(baseline: BenchmarkMetrics | None, recommendation: Recommendation) -> DecisionExplanation:
-    if recommendation.trial_number == 0:
+    if recommendation.trial_number == 0 and recommendation.comparison_trial_number is None:
         return DecisionExplanation(factor="baseline_selected")
     if baseline is None:
         return DecisionExplanation(factor="baseline_unavailable")
@@ -294,19 +315,15 @@ def run_locked_experiment(experiment_id: UUID) -> None:
     error_message = None
     best: Recommendation | None = None
     best_score = float("-inf")
+    successful_trials = 0
     try:
         documents, questions = load_benchmark(options.dataset_version_id)
         dependency_versions = {
             package: package_version(package) for package in ("qdrant-client", "fastembed", "rank-bm25", "optuna")
         }
         questions, holdout = split_benchmark_questions(questions, options)
-        study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=options.seed, n_startup_trials=3))
-        for config in initial_trial_configs():
-            study.enqueue_trial(config.model_dump(exclude={"cross_encoder_model"}), skip_if_exists=True)
-
-        def objective(trial: optuna.Trial) -> float:
-            nonlocal best, best_score
-            config = sample_config(trial)
+        def run_trial(number: int, config: PipelineConfig) -> float:
+            nonlocal best, best_score, successful_trials
             benchmark = None
             trial_error = None
             try:
@@ -315,38 +332,54 @@ def run_locked_experiment(experiment_id: UUID) -> None:
                     config, options.compute_usd_per_hour,
                 )
             except Exception as error:
-                logger.exception("Experiment %s trial %s failed", experiment_id, trial.number)
+                logger.exception("Experiment %s trial %s failed", experiment_id, number)
                 trial_error = f"Pipeline evaluation failed ({type(error).__name__})."
             with Session(engine) as session, session.begin():
                 session.add(TrialRow(
-                    experiment_id=experiment_id, number=trial.number,
+                    experiment_id=experiment_id, number=number,
                     config=config.model_dump(mode="json"),
                     result=benchmark.model_dump(mode="json") if benchmark else None, error=trial_error,
                 ))
             if benchmark is None:
                 raise TrialEvaluationError(trial_error)
 
+            successful_trials += 1
             metrics = BenchmarkMetrics.model_validate(benchmark.model_dump())
             allowed, score = utility(metrics, options)
             if allowed and score > best_score:
                 best_score = score
                 best = Recommendation(
                     dataset_version_id=options.dataset_version_id, dataset_fingerprint=fingerprint,
-                    trial_number=trial.number, config=config, options=options, metrics=metrics,
+                    trial_number=number, config=config, options=options, metrics=metrics,
                     vector_mode="server" if os.getenv("RAGOPT_QDRANT_URL") else "local",
                     dependency_versions=dependency_versions,
                     tuning_question_ids=[UUID(question["id"]) for question in questions],
+                    comparison_trial_number=options.comparison_trial(number),
                 )
             return score + (0.0 if allowed else -1_000_000.0)
 
-        study.optimize(objective, n_trials=options.trial_budget, catch=(TrialEvaluationError,))
-        if not any(trial.state == optuna.trial.TrialState.COMPLETE for trial in study.trials):
+        if options.comparison is None:
+            study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=options.seed, n_startup_trials=3))
+            for config in initial_trial_configs():
+                study.enqueue_trial(config.model_dump(exclude={"cross_encoder_model"}), skip_if_exists=True)
+            study.optimize(
+                lambda trial: run_trial(trial.number, sample_config(trial)),
+                n_trials=options.trial_budget, catch=(TrialEvaluationError,),
+            )
+        else:
+            for number in range(options.trial_budget):
+                try:
+                    run_trial(number, options.comparison.pipeline(number))
+                except TrialEvaluationError:
+                    continue
+
+        if not successful_trials:
             status, error_message = "failed", "Every trial failed. Check the worker log."
         elif best is None:
             error_message = "No successful trial satisfied your latency and cost limits."
         elif holdout:
             scored = {}
-            for key, config in (("holdout_metrics", best.config), ("holdout_baseline_metrics", BASELINE_CONFIG)):
+            for key, config in (("holdout_metrics", best.config), ("holdout_baseline_metrics", best.reference_pipeline())):
                 if config == best.config and "holdout_metrics" in scored:
                     scored[key] = scored["holdout_metrics"]
                     continue
