@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.answers import AnswerProviderUnavailable
 from app.auth import CurrentUser, router as auth_router
+from app.answer_batch_routes import internal_router as answer_batch_internal_router, router as answer_batch_router
 from app.dashboard import router
 from app.database import DatabaseConfigurationError, check_database
 from app.dataset_questions import EvidenceInput, InvalidEvidenceError, QuestionInput, add_dataset_question, add_dataset_questions
@@ -46,6 +47,8 @@ app = FastAPI(title="RAGOpt")
 app.include_router(auth_router)
 app.include_router(router)
 app.include_router(hosted_experiments_router)
+app.include_router(answer_batch_router)
+app.include_router(answer_batch_internal_router)
 
 
 @app.exception_handler(RequestValidationError)

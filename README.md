@@ -145,6 +145,14 @@ On the same dataset version, Optuna varies fixed-window or paragraph-aware chunk
 
 Choose **Controlled comparison** to test two embedding models with the same retrieval settings. Every chunk size and overlap combination gets a matched pair of trials. Set a range's minimum and maximum to the same value to hold it fixed. If you use a holdout, the recommended model and its paired counterpart are evaluated with the same chunk settings.
 
+### Compare finalist answers
+
+Finish an experiment with a nonzero holdout and open **Evaluate finalist answers**. Select two or three completed trials, review the number of evaluations, and start the batch. Each trial uses the same frozen holdout questions, the experiment's top K, and the same configured answer model. The generator sees the question and retrieved passages. Grading compares the resulting answer and citations with the frozen reference answer and evidence.
+
+The saved report shows token F1, evidence citation accuracy, unsupported answers, grading coverage, p95 retrieval and generation time, and estimated generation cost for graded answers. Open a question to read the answers and inspect cited passages. Token F1 measures lexical overlap. Generation cost is shown when both token prices and usage are available.
+
+Run `uv run --env-file .env alembic upgrade head` from `backend` before using this feature, and restart the API and local Celery worker. Set `OPENAI_API_KEY` in the server environment. Hosted batches use Vercel Workflows and share the demo's daily answer quota.
+
 For a controlled reranker comparison, run at least six trials. Trial 4 runs hybrid search with a pool of up to 60 candidates, and Trial 5 uses the same settings plus the `Xenova/ms-marco-MiniLM-L-6-v2` cross-encoder. Compare the same questions and inspect their ranks, mean nDCG, and p95 query latency. The cross-encoder downloads on first use and runs on the worker's CPU. Its per-query inference is included in p95 latency.
 
 ## Try the recommended pipeline on new questions

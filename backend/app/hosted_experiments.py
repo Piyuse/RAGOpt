@@ -45,13 +45,17 @@ def validate_hosted_experiment(options: ExperimentOptions) -> None:
 
 
 def dispatch_hosted_experiment(experiment_id: UUID) -> None:
+    dispatch_hosted_workflow({"experimentId": str(experiment_id)})
+
+
+def dispatch_hosted_workflow(payload: dict[str, str]) -> None:
     origin = os.getenv("RAGOPT_PUBLIC_ORIGIN")
     secret = os.getenv("RAGOPT_WORKFLOW_SECRET")
     if not origin or not secret:
         raise OSError("Configure the hosted workflow URL and secret.")
     request = Request(
         f"{origin.rstrip('/')}/api/workflow/start",
-        data=json.dumps({"experimentId": str(experiment_id)}).encode(),
+        data=json.dumps(payload).encode(),
         headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
     )
     with urlopen(request, timeout=8) as response:

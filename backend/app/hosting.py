@@ -30,12 +30,14 @@ def require_workflow_secret(authorization: Annotated[str, Header()] = "") -> Non
         raise HTTPException(404, "Route not found.")
 
 
-def reserve_usage(action: str, user_id: UUID | None = None, *, session: Session | None = None) -> None:
+def reserve_usage(
+    action: str, user_id: UUID | None = None, *, session: Session | None = None, units: int = 1,
+) -> None:
     if not hosted():
         return
     if session is None:
         with Session(get_engine()) as owned_session, owned_session.begin():
-            reserve_usage(action, user_id, session=owned_session)
+            reserve_usage(action, user_id, session=owned_session, units=units)
         return
 
 
@@ -45,11 +47,13 @@ def reserve_usage(action: str, user_id: UUID | None = None, *, session: Session 
         limits.append((str(user_id), per_user))
     day = datetime.now(UTC).date()
     for scope, limit in limits:
-        statement = insert(UsageRow).values(day=day, action=action, scope=scope, count=1)
+        if units > limit:
+            raise HTTPException(429, "Daily demo limit reached. Try again tomorrow (UTC).")
+        statement = insert(UsageRow).values(day=day, action=action, scope=scope, count=units)
         reserved = session.scalar(statement.on_conflict_do_update(
             index_elements=[UsageRow.day, UsageRow.action, UsageRow.scope],
-            set_={"count": UsageRow.count + 1},
-            where=UsageRow.count < limit,
+            set_={"count": UsageRow.count + units},
+            where=UsageRow.count <= limit - units,
         ).returning(UsageRow.count))
         if reserved is None:
             raise HTTPException(429, "Daily demo limit reached. Try again tomorrow (UTC).")

@@ -161,3 +161,27 @@ class TrialRow(Base):
     config: Mapped[dict[str, Any]] = mapped_column(JSON)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     error: Mapped[str | None] = mapped_column(Text)
+
+
+class AnswerBatchRow(Base):
+    __tablename__ = "answer_batches"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    experiment_id: Mapped[UUID] = mapped_column(ForeignKey("experiments.id"), index=True)
+    model: Mapped[str] = mapped_column(Text)
+    trial_numbers: Mapped[list[int]] = mapped_column(JSON)
+    question_ids: Mapped[list[str]] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(16))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AnswerBatchItemRow(Base):
+    __tablename__ = "answer_batch_items"
+
+    batch_id: Mapped[UUID] = mapped_column(ForeignKey("answer_batches.id", ondelete="CASCADE"), primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    trial_number: Mapped[int] = mapped_column(Integer)
+    question_id: Mapped[UUID] = mapped_column(Uuid)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(Text)

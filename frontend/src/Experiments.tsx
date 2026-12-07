@@ -3,6 +3,7 @@ import { api, errorMessage } from "./api";
 import ComparisonFields from "./ComparisonFields";
 import { comparisonError, comparisonTrialCount, defaultComparison, embeddingLabel, money, percent, rerankerLabel, retrievalLabels } from "./experimentComparison";
 import ExperimentInsights from "./ExperimentInsights";
+import FinalistAnswers from "./FinalistAnswers";
 import QuestionComparison from "./QuestionComparison";
 import RecommendationPlayground from "./RecommendationPlayground";
 import QueryDetails from "./QueryDetails";
@@ -180,6 +181,7 @@ export default function Experiments({ workspace }: { workspace: Workspace }) {
               <span>{run.trials.length} / {run.options.trial_budget} trials</span></div>
             {run.error && <p role="status" className="feedback">{run.error}</p>}
             <ExperimentInsights run={run} onOpenTrial={(number) => void openTrial(run.id, number)} />
+            {run.status === "completed" && run.recommendation && <FinalistAnswers key={run.id} run={run} />}
             {run.recommendation && <RecommendationPlayground key={run.id} experimentId={run.id} />}
             {!run.options.comparison && run.trials.length > 0 && <div className="table-scroll"><table>
               <thead><tr><th>Trial</th><th>Pipeline</th><th>nDCG</th><th>Recall</th><th>MRR</th><th>p95</th><th>Cost</th></tr></thead>
